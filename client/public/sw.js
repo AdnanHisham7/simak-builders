@@ -1,10 +1,11 @@
-const CACHE_VERSION = "v2";
+const CACHE_VERSION = "v3";
 const SHELL_CACHE = `simak-shell-${CACHE_VERSION}`;
 const STATIC_CACHE = `simak-static-${CACHE_VERSION}`;
 
 const APP_SHELL_ASSETS = [
   "/",
   "/index.html",
+  "/splash-icon.svg",
   "/logo-mark.svg",
   "/manifest.webmanifest"
 ];
