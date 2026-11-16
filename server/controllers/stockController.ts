@@ -181,15 +181,27 @@ const approveStockTransfer = async (
 
     const stockValue = (fromStock.averagePrice || 0) * transfer.quantity;
 
+    const destinationSite = await SiteModel.findById(transfer.toSite);
+    if (!destinationSite) {
+      throw new ApiError("Destination site not found", HttpStatus.NOT_FOUND);
+    }
+
+    const sourceSite = transfer.fromSite
+      ? await SiteModel.findById(transfer.fromSite)
+      : null;
+
+    const stockDetails = `${transfer.quantity}${
+      fromStock.unit ? ` ${fromStock.unit}` : ""
+    } ${fromStock.name}`;
+
     if (transfer.fromSite) {
-      const sourceSite = await SiteModel.findById(transfer.fromSite);
       if (sourceSite) {
         sourceSite.expenses -= stockValue;
         sourceSite.transactions.push({
           date: new Date(),
           amount: -stockValue,
           type: "stockTransfer",
-          description: `Stock (${fromStock.name}) transferred to site ${transfer.toSite}`,
+          description: `Stock (${stockDetails}) transferred to site ${destinationSite.name}`,
           relatedId: new Types.ObjectId(transfer._id),
           user: new Types.ObjectId(user?.userId),
         });
@@ -219,21 +231,18 @@ const approveStockTransfer = async (
     toStock.quantity += transfer.quantity;
     await toStock.save();
 
-    const destinationSite = await SiteModel.findById(transfer.toSite);
-    if (destinationSite) {
-      destinationSite.expenses += stockValue;
-      destinationSite.transactions.push({
-        date: new Date(),
-        amount: stockValue,
-        type: "stockTransfer",
-        description: `Stock (${fromStock.name}) received from ${
-          transfer.fromSite ? "site " + transfer.fromSite : "company stock"
-        }`,
-        relatedId: new Types.ObjectId(transfer._id),
-        user: new Types.ObjectId(user?.userId),
-      });
-      await destinationSite.save();
-    }
+    destinationSite.expenses += stockValue;
+    destinationSite.transactions.push({
+      date: new Date(),
+      amount: stockValue,
+      type: "stockTransfer",
+      description: `Stock (${stockDetails}) received from ${
+        sourceSite ? "site " + sourceSite.name : "company stock"
+      }`,
+      relatedId: new Types.ObjectId(transfer._id),
+      user: new Types.ObjectId(user?.userId),
+    });
+    await destinationSite.save();
 
     transfer.status = "Approved";
     transfer.approvedBy = user?.userId;
@@ -249,8 +258,8 @@ const approveStockTransfer = async (
       type: "stock_transfer_update",
       relatedId: transfer._id,
       message: `Your stock transfer request from ${
-        transfer.fromSite || "company"
-      } to site ${transfer.toSite} has been approved`,
+        sourceSite ? `site ${sourceSite.name}` : "company"
+      } to site ${destinationSite.name} has been approved`,
       status: "approved",
     });
     await notification.save();
