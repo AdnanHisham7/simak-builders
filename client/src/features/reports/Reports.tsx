@@ -1,20 +1,5 @@
-import { useState, useEffect, useMemo } from "react";
-import {
-  Filter,
-  FileText,
-  Calendar,
-  Search,
-  RefreshCw,
-  FileDown,
-  Receipt,
-  Wallet,
-  RotateCcw,
-  BarChart3,
-  Users,
-  Truck,
-  Briefcase,
-  Coins,
-} from "lucide-react";
+import { useState, useEffect, useMemo, useCallback } from "react";
+import { RefreshCw, FileText, Calendar, Search, Receipt, Wallet, RotateCcw, BarChart3, Users, Truck, Briefcase, Coins, Filter } from "lucide-react";
 import { useSelector } from "react-redux";
 import { RootState } from "@/store/store";
 import { privateClient } from "@/api";
@@ -28,10 +13,21 @@ import {
 } from "./components/reportPdf";
 import {
   buildEditableRows,
+  normalizeSavedRows,
   computeTotals,
   computeBalance,
   displayAmount,
 } from "./components/editableReport";
+import SavedReportBanner from "./components/SavedReportBanner";
+import {
+  StatementActionButtons,
+  StatementSavedModals,
+} from "./components/StatementSavedControls";
+import {
+  StatementSnapshotState,
+  useSavedStatementReport,
+} from "./components/useSavedStatementReport";
+import { SavedReportRecord } from "@/services/reportService";
 import "@/assets/Roboto-Regular";
 import { Card } from "@/components/ui/Card";
 import Button from "@/components/ui/Button";
@@ -305,8 +301,98 @@ const ExpenseReport = ({ sites }: { sites: ReportSite[] }) => {
     null,
   );
   const [exporting, setExporting] = useState(false);
+  const [pendingAction, setPendingAction] = useState<
+    { type: "generate" } | { type: "site"; siteId: string } | null
+  >(null);
 
-  const handleSiteChange = (siteId: string) => {
+  const applySavedReport = useCallback(
+    (record: SavedReportRecord): StatementSnapshotState => {
+      const siteId =
+        typeof record.site === "object"
+          ? record.site?._id
+          : record.site || record.siteSnapshot?.id || "";
+      const supervisionPct = Number(record.filters?.supervisionPercentage) || 0;
+      const startDate = record.filters?.startDate || "";
+      const endDate = record.filters?.endDate || "";
+      const normalizedRows = normalizeSavedRows(record.rows || []);
+      const roundAmt = Boolean(record.roundAmounts);
+      const supOverride = record.supervisionOverride ?? null;
+
+      setFilters({
+        siteId: String(siteId),
+        supervisionPercentage: String(supervisionPct),
+        startDate,
+        endDate,
+      });
+      setReportData({
+        site: record.siteSnapshot,
+        supervisionPercentage: supervisionPct,
+      });
+      setEditableRows(normalizedRows);
+      setRoundAmounts(roundAmt);
+      setSupervisionOverride(supOverride);
+
+      return {
+        siteId: String(siteId),
+        supervisionPercentage: supervisionPct,
+        startDate,
+        endDate,
+        rows: normalizedRows,
+        roundAmounts: roundAmt,
+        supervisionOverride: supOverride,
+        varavOverride: null,
+        roundBalance: false,
+        balanceOverride: null,
+      };
+    },
+    [],
+  );
+
+  const totals = reportData
+    ? computeTotals(
+        editableRows,
+        Number(reportData.supervisionPercentage) || 0,
+        roundAmounts,
+        supervisionOverride,
+      )
+    : { totalAmount: 0, supervisionAmount: 0, netTotal: 0 };
+
+  const currentSnapshotState = useMemo<StatementSnapshotState>(
+    () => ({
+      siteId: filters.siteId,
+      supervisionPercentage: Number(reportData?.supervisionPercentage) || 0,
+      startDate: filters.startDate,
+      endDate: filters.endDate,
+      rows: editableRows,
+      roundAmounts,
+      supervisionOverride,
+      varavOverride: null,
+      roundBalance: false,
+      balanceOverride: null,
+    }),
+    [
+      filters.siteId,
+      filters.startDate,
+      filters.endDate,
+      reportData?.supervisionPercentage,
+      editableRows,
+      roundAmounts,
+      supervisionOverride,
+    ],
+  );
+
+  const savedReport = useSavedStatementReport({
+    reportType: "expenseReport",
+    siteName:
+      reportData?.site?.name ||
+      sites.find((s) => s._id === filters.siteId)?.name ||
+      "Site",
+    hasReportData: Boolean(reportData),
+    currentState: currentSnapshotState,
+    onApplySavedReport: applySavedReport,
+  });
+
+  const applySiteChange = (siteId: string) => {
     const selectedSite = sites.find((s) => s._id === siteId);
     setFilters((prev) => ({
       ...prev,
@@ -317,6 +403,16 @@ const ExpenseReport = ({ sites }: { sites: ReportSite[] }) => {
     setEditableRows([]);
     setRoundAmounts(false);
     setSupervisionOverride(null);
+    savedReport.clearSavedState();
+  };
+
+  const handleSiteChange = (siteId: string) => {
+    if (siteId === filters.siteId) return;
+    if (savedReport.hasUnsavedChanges) {
+      setPendingAction({ type: "site", siteId });
+      return;
+    }
+    applySiteChange(siteId);
   };
 
   const handleSupervisionChange = (value: string) => {
@@ -327,6 +423,7 @@ const ExpenseReport = ({ sites }: { sites: ReportSite[] }) => {
     if (!filters.siteId) {
       setReportData(null);
       setEditableRows([]);
+      savedReport.clearSavedState();
       return;
     }
     setLoading(true);
@@ -342,26 +439,39 @@ const ExpenseReport = ({ sites }: { sites: ReportSite[] }) => {
           endDate: filters.endDate || undefined,
         },
       });
+      const freshRows = buildEditableRows(res.data.transactions);
       setReportData(res.data);
-      setEditableRows(buildEditableRows(res.data.transactions));
+      setEditableRows(freshRows);
       setRoundAmounts(false);
       setSupervisionOverride(null);
+      savedReport.resetOnFreshGenerate({
+        siteId: filters.siteId,
+        supervisionPercentage: Number(res.data.supervisionPercentage) || 0,
+        startDate: filters.startDate,
+        endDate: filters.endDate,
+        rows: freshRows,
+        roundAmounts: false,
+        supervisionOverride: null,
+        varavOverride: null,
+        roundBalance: false,
+        balanceOverride: null,
+      });
     } catch (err) {
       console.error("Error fetching expense report:", err);
       setReportData(null);
       setEditableRows([]);
+      savedReport.clearSavedState();
     }
     setLoading(false);
   };
 
-  const totals = reportData
-    ? computeTotals(
-        editableRows,
-        Number(reportData.supervisionPercentage) || 0,
-        roundAmounts,
-        supervisionOverride,
-      )
-    : { totalAmount: 0, supervisionAmount: 0, netTotal: 0 };
+  const handleGenerateClick = () => {
+    if (savedReport.hasUnsavedChanges) {
+      setPendingAction({ type: "generate" });
+      return;
+    }
+    fetchData();
+  };
 
   const exportToPDF = async () => {
     if (!reportData || editableRows.length === 0) return;
@@ -461,31 +571,27 @@ const ExpenseReport = ({ sites }: { sites: ReportSite[] }) => {
             />
           </div>
         </div>
-        <div className="flex flex-wrap items-center gap-3">
-          <Button
-            onClick={fetchData}
-            loading={loading}
-            disabled={!filters.siteId}
-          >
-            <RefreshCw size={15} />{" "}
-            {loading ? "Generating..." : "Generate report"}
-          </Button>
-          <Button
-            variant="danger"
-            onClick={exportToPDF}
-            loading={exporting}
-            disabled={loading || !reportData || editableRows.length === 0}
-          >
-            <FileDown size={15} /> {exporting ? "Exporting..." : "Export PDF"}
-          </Button>
-        </div>
+        <StatementActionButtons
+          canGenerate={Boolean(filters.siteId)}
+          canSave={Boolean(reportData)}
+          canExport={Boolean(reportData) && editableRows.length > 0}
+          loading={loading}
+          exporting={exporting}
+          saving={savedReport.saving}
+          activeSavedReport={savedReport.activeSavedReport}
+          hasUnsavedChanges={savedReport.hasUnsavedChanges}
+          onGenerate={handleGenerateClick}
+          onOpenLoad={() => savedReport.setLoadModalOpen(true)}
+          onSave={savedReport.handleSaveClick}
+          onExportPdf={exportToPDF}
+        />
       </div>
 
       {!filters.siteId ? (
         <EmptyState
           icon={Search}
           title="Select a site"
-          description="Please select a site to view its expense report."
+          description='Please select a site to generate a new expense report, or click "Saved Reports" to load a saved draft.'
         />
       ) : loading ? (
         <PageLoader label="Fetching expense data" fullHeight={false} />
@@ -493,10 +599,19 @@ const ExpenseReport = ({ sites }: { sites: ReportSite[] }) => {
         <EmptyState
           icon={FileText}
           title="Generate report"
-          description='Click "Generate report" to load the expense report for this site.'
+          description='Click "Generate report" to load the expense report for this site, or click "Saved Reports" to continue editing a saved draft.'
         />
       ) : (
         <>
+          {savedReport.activeSavedReport && (
+            <SavedReportBanner
+              activeReport={savedReport.activeSavedReport}
+              hasUnsavedChanges={savedReport.hasUnsavedChanges}
+              onRename={savedReport.openRenameModal}
+              onSaveAsNew={savedReport.openSaveAsModal}
+              disabled={loading || exporting || savedReport.saving}
+            />
+          )}
           <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
             <div className="rounded-console border border-console-border bg-white p-5">
               <p className="text-sm text-console-muted">
@@ -567,6 +682,45 @@ const ExpenseReport = ({ sites }: { sites: ReportSite[] }) => {
           </div>
         </>
       )}
+
+      <StatementSavedModals
+        reportType="expenseReport"
+        siteId={filters.siteId}
+        siteName={
+          reportData?.site?.name ||
+          sites.find((s) => s._id === filters.siteId)?.name ||
+          "Site"
+        }
+        rowCount={editableRows.length}
+        netTotal={totals.netTotal}
+        saveModalMode={savedReport.saveModalMode}
+        loadModalOpen={savedReport.loadModalOpen}
+        saving={savedReport.saving}
+        suggestedTitle={savedReport.suggestedTitle}
+        activeSavedReport={savedReport.activeSavedReport}
+        hasUnsavedChanges={savedReport.hasUnsavedChanges}
+        discardConfirmOpen={Boolean(pendingAction)}
+        discardConfirmMessage={
+          pendingAction?.type === "site"
+            ? "You have unsaved edits in the current expense report. Switching sites will discard your unsaved changes."
+            : "You have unsaved edits in the current expense report. Generating a fresh report will replace your edits."
+        }
+        onCloseSaveModal={savedReport.closeSaveModal}
+        onConfirmSaveModal={savedReport.handleModalConfirm}
+        onCloseLoadModal={() => savedReport.setLoadModalOpen(false)}
+        onLoadReport={savedReport.handleLoadReport}
+        onDeletedReport={savedReport.handleDeletedReport}
+        onCancelDiscard={() => setPendingAction(null)}
+        onConfirmDiscard={() => {
+          const action = pendingAction;
+          setPendingAction(null);
+          if (action?.type === "site") {
+            applySiteChange(action.siteId);
+          } else if (action?.type === "generate") {
+            fetchData();
+          }
+        }}
+      />
     </div>
   );
 };
@@ -590,56 +744,60 @@ const ClientSiteReport = ({ sites }: { sites: ReportSite[] }) => {
     null,
   );
   const [exporting, setExporting] = useState(false);
+  const [pendingAction, setPendingAction] = useState<
+    { type: "generate" } | { type: "site"; siteId: string } | null
+  >(null);
 
-  const handleSiteChange = (siteId: string) => {
-    const selectedSite = sites.find((s) => s._id === siteId);
-    setFilters((prev) => ({
-      ...prev,
-      siteId,
-      supervisionPercentage: String(selectedSite?.supervisionPercentage ?? 0),
-    }));
-    setReportData(null);
-    setEditableRows([]);
-    setRoundAmounts(false);
-    setRoundBalance(false);
-    setBalanceOverride(null);
-    setVaravOverride(null);
-    setSupervisionOverride(null);
-  };
+  const applySavedReport = useCallback(
+    (record: SavedReportRecord): StatementSnapshotState => {
+      const siteId =
+        typeof record.site === "object"
+          ? record.site?._id
+          : record.site || record.siteSnapshot?.id || "";
+      const supervisionPct = Number(record.filters?.supervisionPercentage) || 0;
+      const startDate = record.filters?.startDate || "";
+      const endDate = record.filters?.endDate || "";
+      const normalizedRows = normalizeSavedRows(record.rows || []);
+      const roundAmt = Boolean(record.roundAmounts);
+      const supOverride = record.supervisionOverride ?? null;
+      const varavVal = Number(record.varav) || 0;
+      const varOverride = record.varavOverride ?? null;
+      const roundBal = Boolean(record.roundBalance);
+      const balOverride = record.balanceOverride ?? null;
 
-  const fetchData = async () => {
-    if (!filters.siteId) {
-      setReportData(null);
-      setEditableRows([]);
-      return;
-    }
-    setLoading(true);
-    try {
-      const res = await privateClient.get("/reports/client-report", {
-        params: {
-          siteId: filters.siteId,
-          supervisionPercentage:
-            filters.supervisionPercentage !== ""
-              ? filters.supervisionPercentage
-              : undefined,
-          startDate: filters.startDate || undefined,
-          endDate: filters.endDate || undefined,
-        },
+      setFilters({
+        siteId: String(siteId),
+        supervisionPercentage: String(supervisionPct),
+        startDate,
+        endDate,
       });
-      setReportData(res.data);
-      setEditableRows(buildEditableRows(res.data.transactions));
-      setRoundAmounts(false);
-      setRoundBalance(false);
-      setBalanceOverride(null);
-      setVaravOverride(null);
-      setSupervisionOverride(null);
-    } catch (err) {
-      console.error("Error fetching client report:", err);
-      setReportData(null);
-      setEditableRows([]);
-    }
-    setLoading(false);
-  };
+      setReportData({
+        site: record.siteSnapshot,
+        supervisionPercentage: supervisionPct,
+        varav: varavVal,
+      });
+      setEditableRows(normalizedRows);
+      setRoundAmounts(roundAmt);
+      setRoundBalance(roundBal);
+      setBalanceOverride(balOverride);
+      setVaravOverride(varOverride);
+      setSupervisionOverride(supOverride);
+
+      return {
+        siteId: String(siteId),
+        supervisionPercentage: supervisionPct,
+        startDate,
+        endDate,
+        rows: normalizedRows,
+        roundAmounts: roundAmt,
+        supervisionOverride: supOverride,
+        varavOverride: varOverride,
+        roundBalance: roundBal,
+        balanceOverride: balOverride,
+      };
+    },
+    [],
+  );
 
   const totals = reportData
     ? computeTotals(
@@ -660,6 +818,128 @@ const ClientSiteReport = ({ sites }: { sites: ReportSite[] }) => {
       : totals.netTotal - effectiveVarav
     : 0;
   const balance = reportData ? computeBalance(rawBalance, roundBalance) : 0;
+
+  const currentSnapshotState = useMemo<StatementSnapshotState>(
+    () => ({
+      siteId: filters.siteId,
+      supervisionPercentage: Number(reportData?.supervisionPercentage) || 0,
+      startDate: filters.startDate,
+      endDate: filters.endDate,
+      rows: editableRows,
+      roundAmounts,
+      supervisionOverride,
+      varavOverride,
+      roundBalance,
+      balanceOverride,
+    }),
+    [
+      filters.siteId,
+      filters.startDate,
+      filters.endDate,
+      reportData?.supervisionPercentage,
+      editableRows,
+      roundAmounts,
+      supervisionOverride,
+      varavOverride,
+      roundBalance,
+      balanceOverride,
+    ],
+  );
+
+  const savedReport = useSavedStatementReport({
+    reportType: "clientReport",
+    siteName:
+      reportData?.site?.name ||
+      sites.find((s) => s._id === filters.siteId)?.name ||
+      "Site",
+    hasReportData: Boolean(reportData),
+    currentState: currentSnapshotState,
+    varav: Number(reportData?.varav) || 0,
+    onApplySavedReport: applySavedReport,
+  });
+
+  const applySiteChange = (siteId: string) => {
+    const selectedSite = sites.find((s) => s._id === siteId);
+    setFilters((prev) => ({
+      ...prev,
+      siteId,
+      supervisionPercentage: String(selectedSite?.supervisionPercentage ?? 0),
+    }));
+    setReportData(null);
+    setEditableRows([]);
+    setRoundAmounts(false);
+    setRoundBalance(false);
+    setBalanceOverride(null);
+    setVaravOverride(null);
+    setSupervisionOverride(null);
+    savedReport.clearSavedState();
+  };
+
+  const handleSiteChange = (siteId: string) => {
+    if (siteId === filters.siteId) return;
+    if (savedReport.hasUnsavedChanges) {
+      setPendingAction({ type: "site", siteId });
+      return;
+    }
+    applySiteChange(siteId);
+  };
+
+  const fetchData = async () => {
+    if (!filters.siteId) {
+      setReportData(null);
+      setEditableRows([]);
+      savedReport.clearSavedState();
+      return;
+    }
+    setLoading(true);
+    try {
+      const res = await privateClient.get("/reports/client-report", {
+        params: {
+          siteId: filters.siteId,
+          supervisionPercentage:
+            filters.supervisionPercentage !== ""
+              ? filters.supervisionPercentage
+              : undefined,
+          startDate: filters.startDate || undefined,
+          endDate: filters.endDate || undefined,
+        },
+      });
+      const freshRows = buildEditableRows(res.data.transactions);
+      setReportData(res.data);
+      setEditableRows(freshRows);
+      setRoundAmounts(false);
+      setRoundBalance(false);
+      setBalanceOverride(null);
+      setVaravOverride(null);
+      setSupervisionOverride(null);
+      savedReport.resetOnFreshGenerate({
+        siteId: filters.siteId,
+        supervisionPercentage: Number(res.data.supervisionPercentage) || 0,
+        startDate: filters.startDate,
+        endDate: filters.endDate,
+        rows: freshRows,
+        roundAmounts: false,
+        supervisionOverride: null,
+        varavOverride: null,
+        roundBalance: false,
+        balanceOverride: null,
+      });
+    } catch (err) {
+      console.error("Error fetching client report:", err);
+      setReportData(null);
+      setEditableRows([]);
+      savedReport.clearSavedState();
+    }
+    setLoading(false);
+  };
+
+  const handleGenerateClick = () => {
+    if (savedReport.hasUnsavedChanges) {
+      setPendingAction({ type: "generate" });
+      return;
+    }
+    fetchData();
+  };
 
   const handleVaravCommit = (value: number) => {
     setVaravOverride(value);
@@ -774,31 +1054,27 @@ const ClientSiteReport = ({ sites }: { sites: ReportSite[] }) => {
             />
           </div>
         </div>
-        <div className="flex flex-wrap items-center gap-3">
-          <Button
-            onClick={fetchData}
-            loading={loading}
-            disabled={!filters.siteId}
-          >
-            <RefreshCw size={15} />{" "}
-            {loading ? "Generating..." : "Generate report"}
-          </Button>
-          <Button
-            variant="danger"
-            onClick={exportToPDF}
-            loading={exporting}
-            disabled={loading || !reportData || editableRows.length === 0}
-          >
-            <FileDown size={15} /> {exporting ? "Exporting..." : "Export PDF"}
-          </Button>
-        </div>
+        <StatementActionButtons
+          canGenerate={Boolean(filters.siteId)}
+          canSave={Boolean(reportData)}
+          canExport={Boolean(reportData) && editableRows.length > 0}
+          loading={loading}
+          exporting={exporting}
+          saving={savedReport.saving}
+          activeSavedReport={savedReport.activeSavedReport}
+          hasUnsavedChanges={savedReport.hasUnsavedChanges}
+          onGenerate={handleGenerateClick}
+          onOpenLoad={() => savedReport.setLoadModalOpen(true)}
+          onSave={savedReport.handleSaveClick}
+          onExportPdf={exportToPDF}
+        />
       </div>
 
       {!filters.siteId ? (
         <EmptyState
           icon={Search}
           title="Select a site"
-          description="Please select a site to view its client report."
+          description='Please select a site to generate a new client statement, or click "Saved Reports" to load a saved draft.'
         />
       ) : loading ? (
         <PageLoader label="Fetching client report data" fullHeight={false} />
@@ -806,10 +1082,19 @@ const ClientSiteReport = ({ sites }: { sites: ReportSite[] }) => {
         <EmptyState
           icon={FileText}
           title="Generate report"
-          description='Click "Generate report" to load the client report for this site.'
+          description='Click "Generate report" to load the client statement for this site, or click "Saved Reports" to continue editing a saved draft.'
         />
       ) : (
         <>
+          {savedReport.activeSavedReport && (
+            <SavedReportBanner
+              activeReport={savedReport.activeSavedReport}
+              hasUnsavedChanges={savedReport.hasUnsavedChanges}
+              onRename={savedReport.openRenameModal}
+              onSaveAsNew={savedReport.openSaveAsModal}
+              disabled={loading || exporting || savedReport.saving}
+            />
+          )}
           <div className="grid grid-cols-1 gap-4 md:grid-cols-3 lg:grid-cols-5">
             <div className="rounded-console border border-console-border bg-white p-5">
               <p className="text-sm text-console-muted">Total</p>
@@ -953,6 +1238,46 @@ const ClientSiteReport = ({ sites }: { sites: ReportSite[] }) => {
           </div>
         </>
       )}
+
+      <StatementSavedModals
+        reportType="clientReport"
+        siteId={filters.siteId}
+        siteName={
+          reportData?.site?.name ||
+          sites.find((s) => s._id === filters.siteId)?.name ||
+          "Site"
+        }
+        rowCount={editableRows.length}
+        netTotal={totals.netTotal}
+        balance={balance}
+        saveModalMode={savedReport.saveModalMode}
+        loadModalOpen={savedReport.loadModalOpen}
+        saving={savedReport.saving}
+        suggestedTitle={savedReport.suggestedTitle}
+        activeSavedReport={savedReport.activeSavedReport}
+        hasUnsavedChanges={savedReport.hasUnsavedChanges}
+        discardConfirmOpen={Boolean(pendingAction)}
+        discardConfirmMessage={
+          pendingAction?.type === "site"
+            ? "You have unsaved edits in the current client statement. Switching sites will discard your unsaved changes."
+            : "You have unsaved edits in the current client statement. Generating a fresh report will replace your edits."
+        }
+        onCloseSaveModal={savedReport.closeSaveModal}
+        onConfirmSaveModal={savedReport.handleModalConfirm}
+        onCloseLoadModal={() => savedReport.setLoadModalOpen(false)}
+        onLoadReport={savedReport.handleLoadReport}
+        onDeletedReport={savedReport.handleDeletedReport}
+        onCancelDiscard={() => setPendingAction(null)}
+        onConfirmDiscard={() => {
+          const action = pendingAction;
+          setPendingAction(null);
+          if (action?.type === "site") {
+            applySiteChange(action.siteId);
+          } else if (action?.type === "generate") {
+            fetchData();
+          }
+        }}
+      />
     </div>
   );
 };

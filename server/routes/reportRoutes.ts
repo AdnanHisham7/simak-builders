@@ -1,8 +1,16 @@
 import express from "express";
 import reportController from "../controllers/reportController";
+import savedReportController from "../controllers/savedReportController";
 import { authMiddleware, requireRoles } from "@middleware/authMiddleware";
 
 const router = express.Router();
+
+// Saved Statement Reports (Site Expense & Client Statements)
+router.get("/saved", authMiddleware, requireRoles("admin", "siteManager"), savedReportController.listSavedReports);
+router.get("/saved/:savedReportId", authMiddleware, requireRoles("admin", "siteManager"), savedReportController.getSavedReportById);
+router.post("/saved", authMiddleware, requireRoles("admin", "siteManager"), savedReportController.createSavedReport);
+router.put("/saved/:savedReportId", authMiddleware, requireRoles("admin", "siteManager"), savedReportController.updateSavedReport);
+router.delete("/saved/:savedReportId", authMiddleware, requireRoles("admin", "siteManager"), savedReportController.deleteSavedReport);
 
 // Stocks
 router.get("/stock-transactions", authMiddleware, requireRoles("admin", "siteManager"), reportController.getStockTransactions);

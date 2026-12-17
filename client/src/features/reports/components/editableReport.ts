@@ -36,6 +36,34 @@ export const buildEditableRows = (transactions: any[]): EditableReportRow[] =>
     isCustom: false,
   }));
 
+export interface SavedRowInput {
+  id?: string | null;
+  itemOfWork?: string | null;
+  quantity?: number | string | null;
+  amount?: number | string | null;
+  isCustom?: boolean;
+}
+
+export const normalizeSavedRows = (rows: SavedRowInput[]): EditableReportRow[] => {
+  const seenIds = new Set<string>();
+  return (rows || []).map((row) => {
+    const candidateId = typeof row.id === "string" && row.id.trim() ? row.id.trim() : "";
+    const id = candidateId && !seenIds.has(candidateId) ? candidateId : generateRowId();
+    seenIds.add(id);
+
+    return {
+      id,
+      itemOfWork: String(row.itemOfWork || "Item").trim() || "Item",
+      quantity:
+        row.quantity !== null && row.quantity !== undefined && row.quantity !== ""
+          ? Number(row.quantity)
+          : null,
+      amount: roundToCents(Number(row.amount) || 0),
+      isCustom: Boolean(row.isCustom),
+    };
+  });
+};
+
 export const createCustomRow = (
   itemOfWork: string,
   quantity: number | null,

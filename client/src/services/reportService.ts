@@ -250,3 +250,118 @@ export const getCapitalLendersReport = async (
   const res = await privateClient.get("/reports/capital-lenders", { params });
   return res.data;
 };
+
+// 6. Saved Statement Reports (Site Expense Statement & Client Statement)
+export type SavedReportType = "expenseReport" | "clientReport";
+
+export interface SavedReportRowDTO {
+  id: string;
+  itemOfWork: string;
+  quantity: number | null;
+  amount: number;
+  isCustom: boolean;
+}
+
+export interface SavedReportSiteSnapshot {
+  id: string;
+  name: string;
+  address?: string;
+  city?: string;
+  state?: string;
+  zip?: string;
+  status?: string;
+  client?: {
+    id?: string;
+    name: string;
+  } | null;
+}
+
+export interface SavedReportRecord {
+  _id: string;
+  title: string;
+  notes?: string;
+  reportType: SavedReportType;
+  site: string | { _id: string; name?: string };
+  siteSnapshot: SavedReportSiteSnapshot;
+  filters: {
+    supervisionPercentage: number;
+    startDate?: string;
+    endDate?: string;
+  };
+  rows?: SavedReportRowDTO[];
+  roundAmounts: boolean;
+  supervisionOverride: number | null;
+  varav: number;
+  varavOverride: number | null;
+  roundBalance: boolean;
+  balanceOverride: number | null;
+  summary: {
+    totalAmount: number;
+    supervisionAmount: number;
+    netTotal: number;
+    effectiveVarav?: number;
+    balance?: number;
+    rowCount: number;
+  };
+  createdBy?: { _id: string; name?: string; email?: string } | string;
+  updatedBy?: { _id: string; name?: string; email?: string } | string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SaveReportPayload {
+  title: string;
+  notes?: string;
+  reportType: SavedReportType;
+  siteId: string;
+  filters: {
+    supervisionPercentage: number;
+    startDate?: string;
+    endDate?: string;
+  };
+  rows: SavedReportRowDTO[];
+  roundAmounts: boolean;
+  supervisionOverride: number | null;
+  varav?: number;
+  varavOverride?: number | null;
+  roundBalance?: boolean;
+  balanceOverride?: number | null;
+}
+
+export const listSavedReports = async (params?: {
+  reportType?: SavedReportType;
+  siteId?: string;
+  search?: string;
+}): Promise<SavedReportRecord[]> => {
+  const res = await privateClient.get("/reports/saved", { params });
+  return res.data;
+};
+
+export const getSavedReportById = async (
+  savedReportId: string
+): Promise<SavedReportRecord> => {
+  const res = await privateClient.get(`/reports/saved/${savedReportId}`);
+  return res.data;
+};
+
+export const createSavedReport = async (
+  payload: SaveReportPayload
+): Promise<SavedReportRecord> => {
+  const res = await privateClient.post("/reports/saved", payload);
+  return res.data;
+};
+
+export const updateSavedReport = async (
+  savedReportId: string,
+  payload: SaveReportPayload
+): Promise<SavedReportRecord> => {
+  const res = await privateClient.put(`/reports/saved/${savedReportId}`, payload);
+  return res.data;
+};
+
+export const deleteSavedReport = async (
+  savedReportId: string
+): Promise<{ message: string }> => {
+  const res = await privateClient.delete(`/reports/saved/${savedReportId}`);
+  return res.data;
+};
