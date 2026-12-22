@@ -17,6 +17,7 @@ import {
   computeTotals,
   computeBalance,
   displayAmount,
+  roundToCents,
 } from "./components/editableReport";
 import SavedReportBanner from "./components/SavedReportBanner";
 import {
@@ -341,6 +342,8 @@ const ExpenseReport = ({ sites }: { sites: ReportSite[] }) => {
         roundAmounts: roundAmt,
         supervisionOverride: supOverride,
         varavOverride: null,
+        includePreviousBalance: false,
+        previousBalance: 0,
         roundBalance: false,
         balanceOverride: null,
       };
@@ -367,6 +370,8 @@ const ExpenseReport = ({ sites }: { sites: ReportSite[] }) => {
       roundAmounts,
       supervisionOverride,
       varavOverride: null,
+      includePreviousBalance: false,
+      previousBalance: 0,
       roundBalance: false,
       balanceOverride: null,
     }),
@@ -453,6 +458,8 @@ const ExpenseReport = ({ sites }: { sites: ReportSite[] }) => {
         roundAmounts: false,
         supervisionOverride: null,
         varavOverride: null,
+        includePreviousBalance: false,
+        previousBalance: 0,
         roundBalance: false,
         balanceOverride: null,
       });
@@ -740,6 +747,8 @@ const ClientSiteReport = ({ sites }: { sites: ReportSite[] }) => {
   const [roundBalance, setRoundBalance] = useState(false);
   const [balanceOverride, setBalanceOverride] = useState<number | null>(null);
   const [varavOverride, setVaravOverride] = useState<number | null>(null);
+  const [includePreviousBalance, setIncludePreviousBalance] = useState(false);
+  const [previousBalance, setPreviousBalance] = useState<number>(0);
   const [supervisionOverride, setSupervisionOverride] = useState<number | null>(
     null,
   );
@@ -762,6 +771,10 @@ const ClientSiteReport = ({ sites }: { sites: ReportSite[] }) => {
       const supOverride = record.supervisionOverride ?? null;
       const varavVal = Number(record.varav) || 0;
       const varOverride = record.varavOverride ?? null;
+      const hasPrevBalance = Boolean(record.includePreviousBalance);
+      const prevBalanceVal = hasPrevBalance
+        ? roundToCents(Number(record.previousBalance) || 0)
+        : 0;
       const roundBal = Boolean(record.roundBalance);
       const balOverride = record.balanceOverride ?? null;
 
@@ -781,6 +794,8 @@ const ClientSiteReport = ({ sites }: { sites: ReportSite[] }) => {
       setRoundBalance(roundBal);
       setBalanceOverride(balOverride);
       setVaravOverride(varOverride);
+      setIncludePreviousBalance(hasPrevBalance);
+      setPreviousBalance(prevBalanceVal);
       setSupervisionOverride(supOverride);
 
       return {
@@ -792,6 +807,8 @@ const ClientSiteReport = ({ sites }: { sites: ReportSite[] }) => {
         roundAmounts: roundAmt,
         supervisionOverride: supOverride,
         varavOverride: varOverride,
+        includePreviousBalance: hasPrevBalance,
+        previousBalance: prevBalanceVal,
         roundBalance: roundBal,
         balanceOverride: balOverride,
       };
@@ -812,10 +829,14 @@ const ClientSiteReport = ({ sites }: { sites: ReportSite[] }) => {
       ? varavOverride
       : Number(reportData.varav) || 0
     : 0;
+  const effectivePreviousBalance =
+    reportData && includePreviousBalance
+      ? roundToCents(Number(previousBalance) || 0)
+      : 0;
   const rawBalance = reportData
     ? balanceOverride !== null
       ? balanceOverride
-      : totals.netTotal - effectiveVarav
+      : totals.netTotal - effectiveVarav + effectivePreviousBalance
     : 0;
   const balance = reportData ? computeBalance(rawBalance, roundBalance) : 0;
 
@@ -829,6 +850,10 @@ const ClientSiteReport = ({ sites }: { sites: ReportSite[] }) => {
       roundAmounts,
       supervisionOverride,
       varavOverride,
+      includePreviousBalance,
+      previousBalance: includePreviousBalance
+        ? roundToCents(Number(previousBalance) || 0)
+        : 0,
       roundBalance,
       balanceOverride,
     }),
@@ -841,6 +866,8 @@ const ClientSiteReport = ({ sites }: { sites: ReportSite[] }) => {
       roundAmounts,
       supervisionOverride,
       varavOverride,
+      includePreviousBalance,
+      previousBalance,
       roundBalance,
       balanceOverride,
     ],
@@ -871,6 +898,8 @@ const ClientSiteReport = ({ sites }: { sites: ReportSite[] }) => {
     setRoundBalance(false);
     setBalanceOverride(null);
     setVaravOverride(null);
+    setIncludePreviousBalance(false);
+    setPreviousBalance(0);
     setSupervisionOverride(null);
     savedReport.clearSavedState();
   };
@@ -911,6 +940,8 @@ const ClientSiteReport = ({ sites }: { sites: ReportSite[] }) => {
       setRoundBalance(false);
       setBalanceOverride(null);
       setVaravOverride(null);
+      setIncludePreviousBalance(false);
+      setPreviousBalance(0);
       setSupervisionOverride(null);
       savedReport.resetOnFreshGenerate({
         siteId: filters.siteId,
@@ -921,6 +952,8 @@ const ClientSiteReport = ({ sites }: { sites: ReportSite[] }) => {
         roundAmounts: false,
         supervisionOverride: null,
         varavOverride: null,
+        includePreviousBalance: false,
+        previousBalance: 0,
         roundBalance: false,
         balanceOverride: null,
       });
@@ -945,6 +978,16 @@ const ClientSiteReport = ({ sites }: { sites: ReportSite[] }) => {
     setVaravOverride(value);
     // Varav drives balance automatically, so drop any manual balance
     // override and let it recompute from the new received amount.
+    setBalanceOverride(null);
+  };
+
+  const handleTogglePreviousBalance = (checked: boolean) => {
+    setIncludePreviousBalance(checked);
+    setBalanceOverride(null);
+  };
+
+  const handlePreviousBalanceCommit = (value: number) => {
+    setPreviousBalance(roundToCents(value));
     setBalanceOverride(null);
   };
 
@@ -977,6 +1020,14 @@ const ClientSiteReport = ({ sites }: { sites: ReportSite[] }) => {
           },
           { label: "NET TOTAL", amount: totals.netTotal },
           { label: "VARAV", amount: effectiveVarav },
+          ...(includePreviousBalance
+            ? [
+                {
+                  label: "PREVIOUS BALANCE",
+                  amount: effectivePreviousBalance,
+                },
+              ]
+            : []),
           { label: "BALANCE", amount: balance },
         ],
         headerImage: headerData,
@@ -1095,7 +1146,7 @@ const ClientSiteReport = ({ sites }: { sites: ReportSite[] }) => {
               disabled={loading || exporting || savedReport.saving}
             />
           )}
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-3 lg:grid-cols-5">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
             <div className="rounded-console border border-console-border bg-white p-5">
               <p className="text-sm text-console-muted">Total</p>
               <p className="mt-1 text-xl font-semibold text-console-text">
@@ -1168,6 +1219,46 @@ const ClientSiteReport = ({ sites }: { sites: ReportSite[] }) => {
                 <p className="mt-1 text-[11px] text-warning-600">
                   Manually overridden
                 </p>
+              )}
+            </div>
+            <div className="rounded-console border border-console-border bg-white p-5">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-sm text-console-muted">Previous Balance</p>
+                <label className="flex cursor-pointer select-none items-center gap-1.5 text-xs text-console-muted">
+                  <input
+                    type="checkbox"
+                    checked={includePreviousBalance}
+                    onChange={(e) =>
+                      handleTogglePreviousBalance(e.target.checked)
+                    }
+                    className="rounded border-console-border text-brand-600 focus:ring-brand-500"
+                  />
+                  Include
+                </label>
+              </div>
+              {includePreviousBalance ? (
+                <>
+                  <div className="mt-1">
+                    <EditableAmountField
+                      value={previousBalance}
+                      onCommit={handlePreviousBalanceCommit}
+                      inputClassName="w-full border-0 border-b border-slate-200 bg-transparent px-0 py-0 text-right text-xl font-semibold text-console-text transition-colors hover:border-slate-300 focus:border-brand-500 focus:ring-0"
+                      currencyClassName="mr-1 text-xl font-semibold text-console-text"
+                    />
+                  </div>
+                  <p className="mt-1 text-[11px] text-brand-700">
+                    Included in PDF &amp; balance
+                  </p>
+                </>
+              ) : (
+                <>
+                  <p className="mt-2 text-sm font-medium text-console-muted">
+                    Not included
+                  </p>
+                  <p className="mt-1 text-[11px] text-console-muted">
+                    Check Include to add carry-over
+                  </p>
+                </>
               )}
             </div>
             <div className="rounded-console border border-console-border bg-white p-5">
@@ -1249,6 +1340,9 @@ const ClientSiteReport = ({ sites }: { sites: ReportSite[] }) => {
         }
         rowCount={editableRows.length}
         netTotal={totals.netTotal}
+        previousBalance={
+          includePreviousBalance ? effectivePreviousBalance : null
+        }
         balance={balance}
         saveModalMode={savedReport.saveModalMode}
         loadModalOpen={savedReport.loadModalOpen}

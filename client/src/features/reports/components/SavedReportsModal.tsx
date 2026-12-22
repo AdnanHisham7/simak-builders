@@ -296,6 +296,13 @@ const SavedReportsModal: React.FC<SavedReportsModalProps> = ({
                             Net Total: ₹{formatNumber(item.summary?.netTotal || 0)}
                           </span>
                           {reportType === "clientReport" &&
+                            item.includePreviousBalance &&
+                            item.summary?.previousBalance !== undefined && (
+                              <span className="font-medium text-slate-600">
+                                Prev. Bal: ₹{formatNumber(item.summary.previousBalance || 0)}
+                              </span>
+                            )}
+                          {reportType === "clientReport" &&
                             item.summary?.balance !== undefined && (
                               <span
                                 className={cn(

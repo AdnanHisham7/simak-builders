@@ -16,6 +16,7 @@ interface SaveReportModalProps {
   initialNotes?: string;
   rowCount: number;
   netTotal: number;
+  previousBalance?: number | null;
   balance?: number;
   saving?: boolean;
 }
@@ -31,6 +32,7 @@ const SaveReportModal: React.FC<SaveReportModalProps> = ({
   initialNotes = "",
   rowCount,
   netTotal,
+  previousBalance = null,
   balance,
   saving = false,
 }) => {
@@ -108,6 +110,16 @@ const SaveReportModal: React.FC<SaveReportModalProps> = ({
               {rowCount} {rowCount === 1 ? "row" : "rows"} · ₹{formatNumber(netTotal)}
             </span>
           </div>
+          {reportType === "clientReport" &&
+            previousBalance !== null &&
+            previousBalance !== undefined && (
+              <div className="flex items-center justify-between">
+                <span>Previous Balance</span>
+                <span className="font-medium text-console-text">
+                  ₹{formatNumber(previousBalance)}
+                </span>
+              </div>
+            )}
           {reportType === "clientReport" && balance !== undefined && (
             <div className="flex items-center justify-between">
               <span>Balance</span>

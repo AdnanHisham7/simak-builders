@@ -79,6 +79,7 @@ interface StatementSavedModalsProps {
   siteName: string;
   rowCount: number;
   netTotal: number;
+  previousBalance?: number | null;
   balance?: number;
   saveModalMode: "create" | "saveAs" | "rename" | null;
   loadModalOpen: boolean;
@@ -103,6 +104,7 @@ export const StatementSavedModals: React.FC<StatementSavedModalsProps> = ({
   siteName,
   rowCount,
   netTotal,
+  previousBalance,
   balance,
   saveModalMode,
   loadModalOpen,
@@ -145,6 +147,7 @@ export const StatementSavedModals: React.FC<StatementSavedModalsProps> = ({
         initialNotes={initialNotes}
         rowCount={rowCount}
         netTotal={netTotal}
+        previousBalance={previousBalance}
         balance={balance}
         saving={saving}
       />

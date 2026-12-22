@@ -20,6 +20,8 @@ const computeSummary = (input: {
   supervisionOverride: number | null;
   varav: number;
   varavOverride: number | null;
+  includePreviousBalance: boolean;
+  previousBalance: number;
   roundBalance: boolean;
   balanceOverride: number | null;
 }) => {
@@ -45,10 +47,13 @@ const computeSummary = (input: {
       input.varavOverride !== null && input.varavOverride !== undefined
         ? Number(input.varavOverride) || 0
         : Number(input.varav) || 0;
+    const effectivePreviousBalance = input.includePreviousBalance
+      ? roundToCents(Number(input.previousBalance) || 0)
+      : 0;
     const rawBalance =
       input.balanceOverride !== null && input.balanceOverride !== undefined
         ? Number(input.balanceOverride) || 0
-        : netTotal - effectiveVarav;
+        : netTotal - effectiveVarav + effectivePreviousBalance;
     const balance = input.roundBalance
       ? Math.round(rawBalance)
       : roundToCents(rawBalance);
@@ -58,6 +63,9 @@ const computeSummary = (input: {
       supervisionAmount,
       netTotal,
       effectiveVarav: roundToCents(effectiveVarav),
+      ...(input.includePreviousBalance
+        ? { previousBalance: effectivePreviousBalance }
+        : {}),
       balance,
       rowCount: input.rows.length,
     };
@@ -94,6 +102,8 @@ const savedReportPayloadSchema = Joi.object({
   supervisionOverride: Joi.number().allow(null).optional().default(null),
   varav: Joi.number().optional().default(0),
   varavOverride: Joi.number().allow(null).optional().default(null),
+  includePreviousBalance: Joi.boolean().optional().default(false),
+  previousBalance: Joi.number().optional().default(0),
   roundBalance: Joi.boolean().optional().default(false),
   balanceOverride: Joi.number().allow(null).optional().default(null),
 });
@@ -300,6 +310,10 @@ const createSavedReport = async (
         value.varavOverride !== null && value.varavOverride !== undefined
           ? Number(value.varavOverride)
           : null,
+      includePreviousBalance: Boolean(value.includePreviousBalance),
+      previousBalance: value.includePreviousBalance
+        ? roundToCents(Number(value.previousBalance) || 0)
+        : 0,
       roundBalance: Boolean(value.roundBalance),
       balanceOverride:
         value.balanceOverride !== null && value.balanceOverride !== undefined
@@ -329,6 +343,10 @@ const createSavedReport = async (
         value.varavOverride !== null && value.varavOverride !== undefined
           ? Number(value.varavOverride)
           : null,
+      includePreviousBalance: Boolean(value.includePreviousBalance),
+      previousBalance: value.includePreviousBalance
+        ? roundToCents(Number(value.previousBalance) || 0)
+        : 0,
       roundBalance: Boolean(value.roundBalance),
       balanceOverride:
         value.balanceOverride !== null && value.balanceOverride !== undefined
@@ -414,6 +432,10 @@ const updateSavedReport = async (
         value.varavOverride !== null && value.varavOverride !== undefined
           ? Number(value.varavOverride)
           : null,
+      includePreviousBalance: Boolean(value.includePreviousBalance),
+      previousBalance: value.includePreviousBalance
+        ? roundToCents(Number(value.previousBalance) || 0)
+        : 0,
       roundBalance: Boolean(value.roundBalance),
       balanceOverride:
         value.balanceOverride !== null && value.balanceOverride !== undefined
@@ -441,6 +463,10 @@ const updateSavedReport = async (
       value.varavOverride !== null && value.varavOverride !== undefined
         ? Number(value.varavOverride)
         : null;
+    existing.includePreviousBalance = Boolean(value.includePreviousBalance);
+    existing.previousBalance = value.includePreviousBalance
+      ? roundToCents(Number(value.previousBalance) || 0)
+      : 0;
     existing.roundBalance = Boolean(value.roundBalance);
     existing.balanceOverride =
       value.balanceOverride !== null && value.balanceOverride !== undefined

@@ -56,6 +56,8 @@ const SavedReportSchema = new Schema<SavedReport>(
     supervisionOverride: { type: Number, default: null },
     varav: { type: Number, default: 0 },
     varavOverride: { type: Number, default: null },
+    includePreviousBalance: { type: Boolean, default: false },
+    previousBalance: { type: Number, default: 0 },
     roundBalance: { type: Boolean, default: false },
     balanceOverride: { type: Number, default: null },
     summary: {
@@ -63,6 +65,7 @@ const SavedReportSchema = new Schema<SavedReport>(
       supervisionAmount: { type: Number, required: true, default: 0 },
       netTotal: { type: Number, required: true, default: 0 },
       effectiveVarav: { type: Number },
+      previousBalance: { type: Number },
       balance: { type: Number },
       rowCount: { type: Number, required: true, default: 0 },
     },

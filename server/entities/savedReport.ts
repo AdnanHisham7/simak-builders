@@ -41,6 +41,8 @@ export interface SavedReport {
   supervisionOverride: number | null;
   varav: number;
   varavOverride: number | null;
+  includePreviousBalance: boolean;
+  previousBalance: number;
   roundBalance: boolean;
   balanceOverride: number | null;
   summary: {
@@ -48,6 +50,7 @@ export interface SavedReport {
     supervisionAmount: number;
     netTotal: number;
     effectiveVarav?: number;
+    previousBalance?: number;
     balance?: number;
     rowCount: number;
   };

@@ -31,6 +31,8 @@ export interface StatementSnapshotState {
   roundAmounts: boolean;
   supervisionOverride: number | null;
   varavOverride: number | null;
+  includePreviousBalance: boolean;
+  previousBalance: number;
   roundBalance: boolean;
   balanceOverride: number | null;
 }
@@ -51,6 +53,8 @@ export const buildStatementSignature = (state: StatementSnapshotState): string =
     roundAmounts: Boolean(state.roundAmounts),
     supervisionOverride: state.supervisionOverride ?? null,
     varavOverride: state.varavOverride ?? null,
+    includePreviousBalance: Boolean(state.includePreviousBalance),
+    previousBalance: state.includePreviousBalance ? Number(state.previousBalance) || 0 : 0,
     roundBalance: Boolean(state.roundBalance),
     balanceOverride: state.balanceOverride ?? null,
   });
@@ -127,6 +131,10 @@ export const useSavedStatementReport = ({
         ? {
             varav,
             varavOverride: currentState.varavOverride,
+            includePreviousBalance: currentState.includePreviousBalance,
+            previousBalance: currentState.includePreviousBalance
+              ? Number(currentState.previousBalance) || 0
+              : 0,
             roundBalance: currentState.roundBalance,
             balanceOverride: currentState.balanceOverride,
           }
