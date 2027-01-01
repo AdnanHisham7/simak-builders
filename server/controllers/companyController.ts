@@ -40,12 +40,34 @@ const initializeComapny = async (
   }
 };
 
+const MONTH_NAMES = [
+  "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+  "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+];
+
+const roundToCents = (val: number): number => Math.round(val * 100) / 100;
+
 const getDashboardData = async (
   req: Request,
   res: Response,
   next: NextFunction,
 ) => {
   try {
+    const rawYear = typeof req.query.year === "string" ? req.query.year.trim() : "";
+    let selectedYear: number | null = null;
+    if (rawYear && rawYear !== "all") {
+      const parsed = parseInt(rawYear, 10);
+      if (Number.isNaN(parsed) || parsed < 1900 || parsed > 3000) {
+        throw new ApiError("Invalid year parameter", HttpStatus.BAD_REQUEST);
+      }
+      selectedYear = parsed;
+    }
+
+    const yearStart =
+      selectedYear !== null ? new Date(selectedYear, 0, 1, 0, 0, 0, 0) : null;
+    const yearEnd =
+      selectedYear !== null ? new Date(selectedYear, 11, 31, 23, 59, 59, 999) : null;
+
     const totalEmployees = await EmployeeModel.countDocuments();
     const totalSites = await SiteModel.countDocuments();
     const totalStocks = await StockModel.countDocuments();
@@ -55,18 +77,33 @@ const getDashboardData = async (
       Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1, 0, 0, 0, 0),
     );
 
-    const [employeesLastMonth, sitesLastMonth, stocksLastMonth] =
-      await Promise.all([
-        EmployeeModel.countDocuments({
-          createdAt: { $lt: startOfCurrentMonth },
-        }),
-        SiteModel.countDocuments({
-          createdAt: { $lt: startOfCurrentMonth },
-        }),
-        StockModel.countDocuments({
-          createdAt: { $lt: startOfCurrentMonth },
-        }),
-      ]);
+    const [
+      employeesLastMonth,
+      sitesLastMonth,
+      stocksLastMonth,
+      employeesAddedInPeriod,
+      sitesCreatedInPeriod,
+      stocksAddedInPeriod,
+    ] = await Promise.all([
+      EmployeeModel.countDocuments({
+        createdAt: { $lt: startOfCurrentMonth },
+      }),
+      SiteModel.countDocuments({
+        createdAt: { $lt: startOfCurrentMonth },
+      }),
+      StockModel.countDocuments({
+        createdAt: { $lt: startOfCurrentMonth },
+      }),
+      yearStart && yearEnd
+        ? EmployeeModel.countDocuments({ createdAt: { $gte: yearStart, $lte: yearEnd } })
+        : Promise.resolve(totalEmployees),
+      yearStart && yearEnd
+        ? SiteModel.countDocuments({ createdAt: { $gte: yearStart, $lte: yearEnd } })
+        : Promise.resolve(totalSites),
+      yearStart && yearEnd
+        ? StockModel.countDocuments({ createdAt: { $gte: yearStart, $lte: yearEnd } })
+        : Promise.resolve(totalStocks),
+    ]);
 
     const clientsCount = await UserModel.countDocuments({
       role: "client",
@@ -87,49 +124,142 @@ const getDashboardData = async (
       { $project: { name: "$_id", value: 1, _id: 0 } },
     ]);
 
-    const monthlyRevenue = await CompanyModel.aggregate([
-      { $unwind: "$transactions" },
-      { $match: { "transactions.type": { $in: ["incoming", "expenditure"] } } },
-      {
-        $group: {
-          _id: {
-            $dateToString: { format: "%Y-%m", date: "$transactions.date" },
-          },
-          revenue: {
-            $sum: {
-              $cond: [
-                { $eq: ["$transactions.type", "incoming"] },
-                "$transactions.amount",
-                0,
-              ],
-            },
-          },
-          expenses: {
-            $sum: {
-              $cond: [
-                { $eq: ["$transactions.type", "expenditure"] },
-                "$transactions.amount",
-                0,
-              ],
-            },
-          },
-        },
-      },
-      { $sort: { _id: 1 } },
-      { $limit: 6 },
-    ]).then((data) =>
-      data.map((d) => ({
-        month: d._id,
-        revenue: d.revenue,
-        expenses: d.expenses,
-      })),
+    const [companyDoc, siteYearsAgg, attendanceYearsAgg] = await Promise.all([
+      CompanyModel.findOne()
+        .select("transactions.date transactions.amount transactions.type")
+        .lean(),
+      SiteModel.aggregate([
+        { $match: { createdAt: { $ne: null } } },
+        { $group: { _id: { $year: "$createdAt" } } },
+      ]),
+      AttendanceModel.aggregate([
+        { $match: { deletedAt: null, date: { $ne: null } } },
+        { $group: { _id: { $year: "$date" } } },
+      ]),
+    ]);
+
+    const yearSet = new Set<number>([now.getFullYear()]);
+    for (const entry of siteYearsAgg) {
+      if (typeof entry._id === "number") yearSet.add(entry._id);
+    }
+    for (const entry of attendanceYearsAgg) {
+      if (typeof entry._id === "number") yearSet.add(entry._id);
+    }
+
+    const allCompanyTxns: Array<{
+      date?: Date | string;
+      amount?: number;
+      type?: string;
+    }> = Array.isArray((companyDoc as any)?.transactions)
+      ? (companyDoc as any).transactions
+      : [];
+
+    for (const tx of allCompanyTxns) {
+      if (!tx.date) continue;
+      const y = new Date(tx.date).getFullYear();
+      if (!Number.isNaN(y)) yearSet.add(y);
+    }
+
+    const availableYears = Array.from(yearSet).sort((a, b) => b - a);
+
+    const periodCompanyTxns =
+      yearStart && yearEnd
+        ? allCompanyTxns.filter((tx) => {
+            if (!tx.date) return false;
+            const d = new Date(tx.date);
+            return d >= yearStart && d <= yearEnd;
+          })
+        : allCompanyTxns;
+
+    let monthlyRevenue: Array<{
+      month: string;
+      revenue: number;
+      expenses: number;
+    }> = [];
+
+    if (selectedYear !== null) {
+      const monthBuckets = Array.from({ length: 12 }, (_, idx) => ({
+        month: MONTH_NAMES[idx],
+        revenue: 0,
+        grossExpenses: 0,
+        reversals: 0,
+      }));
+
+      for (const tx of periodCompanyTxns) {
+        if (!tx.date) continue;
+        const m = new Date(tx.date).getMonth();
+        const bucket = monthBuckets[m];
+        if (!bucket) continue;
+        const amt = Number(tx.amount) || 0;
+        if (tx.type === "incoming") {
+          bucket.revenue += amt;
+        } else if (tx.type === "expenditure") {
+          bucket.grossExpenses += Math.abs(amt);
+        } else if (tx.type === "reversal") {
+          bucket.reversals += amt;
+        }
+      }
+
+      monthlyRevenue = monthBuckets.map((b) => ({
+        month: b.month,
+        revenue: roundToCents(b.revenue),
+        expenses: roundToCents(Math.max(0, b.grossExpenses - b.reversals)),
+      }));
+    } else {
+      const monthMap = new Map<
+        string,
+        { revenue: number; grossExpenses: number; reversals: number }
+      >();
+
+      for (const tx of periodCompanyTxns) {
+        if (!tx.date) continue;
+        const d = new Date(tx.date);
+        if (Number.isNaN(d.getTime())) continue;
+        const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+        const existing = monthMap.get(key) || {
+          revenue: 0,
+          grossExpenses: 0,
+          reversals: 0,
+        };
+        const amt = Number(tx.amount) || 0;
+        if (tx.type === "incoming") {
+          existing.revenue += amt;
+        } else if (tx.type === "expenditure") {
+          existing.grossExpenses += Math.abs(amt);
+        } else if (tx.type === "reversal") {
+          existing.reversals += amt;
+        }
+        monthMap.set(key, existing);
+      }
+
+      monthlyRevenue = Array.from(monthMap.entries())
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([month, b]) => ({
+          month,
+          revenue: roundToCents(b.revenue),
+          expenses: roundToCents(Math.max(0, b.grossExpenses - b.reversals)),
+        }));
+    }
+
+    const periodTotalRevenue = roundToCents(
+      monthlyRevenue.reduce((sum, m) => sum + m.revenue, 0),
+    );
+    const periodTotalExpenses = roundToCents(
+      monthlyRevenue.reduce((sum, m) => sum + m.expenses, 0),
+    );
+    const periodNetCashFlow = roundToCents(
+      periodCompanyTxns.reduce((sum, tx) => sum + (Number(tx.amount) || 0), 0),
     );
 
     const pendingTransactions = await ClientTransactionModel.find({
       status: "pending",
     }).populate("client", "name email");
 
-    const sites = await SiteModel.find({ deletedAt: null })
+    const siteFilter: Record<string, any> = { deletedAt: null };
+    if (yearEnd) {
+      siteFilter.createdAt = { $lte: yearEnd };
+    }
+    const sites = await SiteModel.find(siteFilter)
       .select("name phases status")
       .lean();
     const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
@@ -144,21 +274,30 @@ const getDashboardData = async (
         const efficiency =
           totalPhases > 0 ? (completedPhases / totalPhases) * 100 : 0;
 
-        let attendances = await AttendanceModel.find({
-          site: site._id,
-          date: { $gte: thirtyDaysAgo },
-          deletedAt: null,
-        }).lean();
-
-        // Fallback to all-time recent attendance for the site if no attendance in the last 30 days
-        if (attendances.length === 0) {
+        let attendances: any[];
+        if (yearStart && yearEnd) {
           attendances = await AttendanceModel.find({
             site: site._id,
+            date: { $gte: yearStart, $lte: yearEnd },
             deletedAt: null,
-          })
-            .sort({ date: -1 })
-            .limit(100)
-            .lean();
+          }).lean();
+        } else {
+          attendances = await AttendanceModel.find({
+            site: site._id,
+            date: { $gte: thirtyDaysAgo },
+            deletedAt: null,
+          }).lean();
+
+          // Fallback to all-time recent attendance for the site if no attendance in the last 30 days
+          if (attendances.length === 0) {
+            attendances = await AttendanceModel.find({
+              site: site._id,
+              deletedAt: null,
+            })
+              .sort({ date: -1 })
+              .limit(100)
+              .lean();
+          }
         }
 
         const totalAttendance = attendances.reduce(
@@ -223,6 +362,16 @@ const getDashboardData = async (
       .slice(0, 5);
 
     res.status(HttpStatus.OK).json({
+      availableYears,
+      selectedYear: selectedYear ?? "all",
+      periodSummary: {
+        totalRevenue: periodTotalRevenue,
+        totalExpenses: periodTotalExpenses,
+        netCashFlow: periodNetCashFlow,
+        employeesAdded: employeesAddedInPeriod,
+        sitesCreated: sitesCreatedInPeriod,
+        stocksAdded: stocksAddedInPeriod,
+      },
       totalEmployees,
       totalSites,
       totalStocks,

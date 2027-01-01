@@ -59,12 +59,23 @@ import { SkeletonStatCards, SkeletonChart } from "@/components/ui/Skeleton";
 import EmptyState from "@/components/ui/EmptyState";
 import Modal from "@/components/ui/Modal";
 import GradientStatCard from "@/components/ui/GradientStatCard";
+import Badge from "@/components/ui/Badge";
 import HoverTooltip from "@/components/ui/Tooltip";
 import { motion, AnimatePresence } from "framer-motion";
 import { cn } from "@/lib/cn";
 import { usePreferences } from "@/hooks/usePreferences";
 
 interface DashboardData {
+  availableYears?: number[];
+  selectedYear?: number | "all";
+  periodSummary?: {
+    totalRevenue: number;
+    totalExpenses: number;
+    netCashFlow: number;
+    employeesAdded: number;
+    sitesCreated: number;
+    stocksAdded: number;
+  };
   totalEmployees: number;
   totalSites: number;
   totalStocks: number;
@@ -167,7 +178,9 @@ const AdminDashboard = () => {
   const { formatNumber, formatDate } = usePreferences();
   const { profile: companyProfile } = useCompanyProfile();
   const [data, setData] = useState<DashboardData | null>(null);
+  const [selectedYear, setSelectedYear] = useState<string>("all");
   const [loading, setLoading] = useState(true);
+  const [refreshingYear, setRefreshingYear] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [allActivityLogs, setAllActivityLogs] = useState<ActivityLogItem[] | null>(null);
   const [showAllActivities, setShowAllActivities] = useState(false);
@@ -195,35 +208,60 @@ const AdminDashboard = () => {
   const [operationsIsExporting, setOperationsIsExporting] = useState(false);
 
   useEffect(() => {
-    const fetchData = async () => {
+    let active = true;
+    const fetchDashboard = async () => {
+      if (data) {
+        setRefreshingYear(true);
+      } else {
+        setLoading(true);
+      }
       try {
-        const realData = await getDashboardData();
+        const realData = await getDashboardData(selectedYear);
+        if (!active) return;
         setData(realData);
         setLastUpdated(new Date());
-        setLoading(false);
-
-        try {
-          const [companyRes, receivableRes] = await Promise.allSettled([
-            getCompanySummary(),
-            getAmountToBeReceived(),
-          ]);
-          if (companyRes.status === "fulfilled") {
-            setCompanyTotalAmount(companyRes.value.totalAmount);
-          }
-          if (receivableRes.status === "fulfilled") {
-            setAmountToBeReceived(receivableRes.value.total);
-          }
-        } catch {
-          // Non-critical offline fallback
-        } finally {
-          setFinancialSummaryLoading(false);
+        setError(null);
+      } catch {
+        if (!active) return;
+        if (!data) {
+          setError("Failed to fetch dashboard data");
+        } else {
+          toast.error("Failed to filter dashboard by year");
         }
-      } catch (err) {
-        setError("Failed to fetch dashboard data");
-        setLoading(false);
+      } finally {
+        if (active) {
+          setLoading(false);
+          setRefreshingYear(false);
+        }
       }
     };
-    fetchData();
+    fetchDashboard();
+    return () => {
+      active = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedYear]);
+
+  useEffect(() => {
+    const fetchFinancialSummary = async () => {
+      try {
+        const [companyRes, receivableRes] = await Promise.allSettled([
+          getCompanySummary(),
+          getAmountToBeReceived(),
+        ]);
+        if (companyRes.status === "fulfilled") {
+          setCompanyTotalAmount(companyRes.value.totalAmount);
+        }
+        if (receivableRes.status === "fulfilled") {
+          setAmountToBeReceived(receivableRes.value.total);
+        }
+      } catch {
+        // Non-critical offline fallback
+      } finally {
+        setFinancialSummaryLoading(false);
+      }
+    };
+    fetchFinancialSummary();
   }, []);
 
   useEffect(() => {
@@ -258,8 +296,14 @@ const AdminDashboard = () => {
   const handleVerifyTransaction = async (transactionId: string) => {
     try {
       await privateClient.put(`/client/transactions/${transactionId}/verify`);
-      const realData = await getDashboardData();
+      const [realData, receivableRes, companyRes] = await Promise.all([
+        getDashboardData(selectedYear),
+        getAmountToBeReceived(),
+        getCompanySummary(),
+      ]);
       setData(realData);
+      setAmountToBeReceived(receivableRes.total);
+      setCompanyTotalAmount(companyRes.totalAmount);
       setLastUpdated(new Date());
       toast.success("Payment verified");
     } catch (err) {
@@ -381,6 +425,26 @@ const AdminDashboard = () => {
     { label: "Architects", value: data?.architectsCount, icon: Compass, tone: "danger", path: "/admin/architects" },
   ];
 
+  const yearOptions = useMemo(() => {
+    const currentYr = new Date().getFullYear();
+    const minBaselineYear = 2024;
+    const years = new Set<number>();
+    for (let y = currentYr; y >= minBaselineYear; y -= 1) {
+      years.add(y);
+    }
+    if (Array.isArray(data?.availableYears)) {
+      for (const yr of data.availableYears) {
+        if (typeof yr === "number" && !Number.isNaN(yr)) {
+          years.add(yr);
+        }
+      }
+    }
+    return Array.from(years).sort((a, b) => b - a);
+  }, [data?.availableYears]);
+
+  const isYearFiltered = selectedYear !== "all";
+  const periodNetCashFlow = data?.periodSummary?.netCashFlow ?? 0;
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
@@ -391,6 +455,40 @@ const AdminDashboard = () => {
               ? `Updated ${formatDistanceToNow(lastUpdated, { addSuffix: true })}`
               : "Loading the latest figures"}
           </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-2 rounded-console border border-console-border bg-white px-3 py-1.5 shadow-console">
+            <CalendarIcon size={15} className="text-brand-600 shrink-0" />
+            <span className="text-xs font-medium text-console-muted">Period:</span>
+            <select
+              aria-label="Filter dashboard by year"
+              value={selectedYear}
+              onChange={(e) => setSelectedYear(e.target.value)}
+              disabled={loading || refreshingYear}
+              className="bg-transparent pr-1 text-sm font-semibold text-console-text focus:outline-none disabled:opacity-60"
+            >
+              <option value="all">All time</option>
+              {yearOptions.map((yr) => (
+                <option key={yr} value={String(yr)}>
+                  {yr}
+                </option>
+              ))}
+            </select>
+            {refreshingYear && (
+              <RefreshCw size={14} className="animate-spin text-brand-600" />
+            )}
+          </div>
+          {isYearFiltered && (
+            <button
+              type="button"
+              onClick={() => setSelectedYear("all")}
+              disabled={refreshingYear}
+              className="rounded-lg border border-console-border bg-white px-2.5 py-1.5 text-xs font-medium text-console-muted transition-colors hover:bg-console-bg hover:text-console-text"
+            >
+              Show All time
+            </button>
+          )}
         </div>
       </div>
 
@@ -444,11 +542,15 @@ const AdminDashboard = () => {
             <div className="space-y-6">
               <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                 <GradientStatCard
-                  label="Company Funds"
+                  label="Company Funds · Live Balance"
                   value={companyTotalAmount ?? 0}
                   prefix="₹"
                   loading={financialSummaryLoading}
-                  helperText="View transaction history"
+                  helperText={
+                    isYearFiltered
+                      ? `${selectedYear} Net Flow: ${periodNetCashFlow >= 0 ? "+" : "-"}₹${formatNumber(Math.abs(periodNetCashFlow))} · View history`
+                      : "Current available balance · View transaction history"
+                  }
                   icon={DollarSign}
                   onClick={() => setIsCompanyFundsModalOpen(true)}
                   action={{
@@ -458,11 +560,11 @@ const AdminDashboard = () => {
                 />
 
                 <GradientStatCard
-                  label="Amount to be received"
+                  label="Amount to be received · Live"
                   value={amountToBeReceived !== null ? Math.round(amountToBeReceived) : 0}
                   prefix="₹"
                   loading={financialSummaryLoading}
-                  helperText="View per-site breakdown"
+                  helperText="Current cumulative receivables across all sites · View breakdown"
                   icon={AlertCircle}
                   onClick={() => setIsReceivableModalOpen(true)}
                 />
@@ -473,25 +575,56 @@ const AdminDashboard = () => {
                   label="Total Employees"
                   value={formatNumber(data?.totalEmployees)}
                   icon={Briefcase}
-                  trend={employeesTrend ?? undefined}
+                  trend={!isYearFiltered ? employeesTrend ?? undefined : undefined}
+                  subtitle={
+                    isYearFiltered
+                      ? `${formatNumber(data?.periodSummary?.employeesAdded ?? 0)} added in ${selectedYear}`
+                      : undefined
+                  }
                 />
                 <StatCard
                   label="Active Sites"
                   value={formatNumber(data?.totalSites)}
                   icon={Building}
-                  trend={sitesTrend ?? undefined}
+                  trend={!isYearFiltered ? sitesTrend ?? undefined : undefined}
+                  subtitle={
+                    isYearFiltered
+                      ? `${formatNumber(data?.periodSummary?.sitesCreated ?? 0)} created in ${selectedYear}`
+                      : undefined
+                  }
                 />
                 <StatCard
                   label="Stock Items"
                   value={formatNumber(data?.totalStocks)}
                   icon={Package}
-                  trend={stocksTrend ?? undefined}
+                  trend={!isYearFiltered ? stocksTrend ?? undefined : undefined}
+                  subtitle={
+                    isYearFiltered
+                      ? `${formatNumber(data?.periodSummary?.stocksAdded ?? 0)} added in ${selectedYear}`
+                      : undefined
+                  }
                 />
                 <StatCard
-                  label="Monthly Revenue"
-                  value={`₹${formatNumber(latestRevenue)}`}
+                  label={isYearFiltered ? `Revenue (${selectedYear})` : "Monthly Revenue"}
+                  value={`₹${formatNumber(
+                    isYearFiltered
+                      ? data?.periodSummary?.totalRevenue ?? 0
+                      : latestRevenue,
+                  )}`}
                   icon={DollarSign}
-                  trend={revenueTrend ?? undefined}
+                  trend={!isYearFiltered ? revenueTrend ?? undefined : undefined}
+                  tone={
+                    isYearFiltered
+                      ? periodNetCashFlow >= 0
+                        ? "success"
+                        : "danger"
+                      : "default"
+                  }
+                  subtitle={
+                    isYearFiltered
+                      ? `Net flow: ${periodNetCashFlow >= 0 ? "+" : "-"}₹${formatNumber(Math.abs(periodNetCashFlow))}`
+                      : undefined
+                  }
                 />
               </div>
 
@@ -524,7 +657,19 @@ const AdminDashboard = () => {
 
           {activeSection === "analytics" && (
             <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-              <Card title="Revenue analytics" description="Monthly performance overview">
+              <Card
+                title="Revenue analytics"
+                description={
+                  isYearFiltered
+                    ? `Monthly inflow & expenses in ${selectedYear} (Total In: ₹${formatNumber(data?.periodSummary?.totalRevenue ?? 0)})`
+                    : "Monthly performance overview across all time"
+                }
+                action={
+                  <Badge variant="info">
+                    {isYearFiltered ? selectedYear : "All time"}
+                  </Badge>
+                }
+              >
                 <div className="h-80">
                   <ResponsiveContainer width="100%" height="100%">
                     <LineChart data={data?.monthlyRevenue || []} margin={{ top: 10, right: 20, left: 0, bottom: 0 }}>
@@ -538,14 +683,18 @@ const AdminDashboard = () => {
                       />
                       <Tooltip formatter={(value) => [`₹${formatNumber(Number(value))}`, "Amount"]} />
                       <Legend />
-                      <Line type="monotone" dataKey="revenue" stroke="#8C6424" strokeWidth={2.5} dot={{ r: 3 }} activeDot={{ r: 6 }} />
-                      <Line type="monotone" dataKey="expenses" stroke="#DC2626" strokeWidth={2.5} dot={{ r: 3 }} activeDot={{ r: 6 }} />
+                      <Line type="monotone" dataKey="revenue" name="Revenue (Inflow)" stroke="#8C6424" strokeWidth={2.5} dot={{ r: 3 }} activeDot={{ r: 6 }} />
+                      <Line type="monotone" dataKey="expenses" name="Expenses (Outflow)" stroke="#DC2626" strokeWidth={2.5} dot={{ r: 3 }} activeDot={{ r: 6 }} />
                     </LineChart>
                   </ResponsiveContainer>
                 </div>
               </Card>
 
-              <Card title="Inventory overview" description="Stock distribution by category">
+              <Card
+                title="Inventory overview"
+                description="Current stock distribution by category (live quantities)"
+                action={<Badge variant="neutral">Live stock</Badge>}
+              >
                 {data?.stockDistribution?.length ? (
                   <div className="h-80">
                     <ResponsiveContainer width="100%" height="100%">
@@ -576,7 +725,19 @@ const AdminDashboard = () => {
 
           {activeSection === "operations" && (
             <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-              <Card title="Site performance" description="Efficiency and attendance-based utilization, last 30 days">
+              <Card
+                title="Site performance"
+                description={
+                  isYearFiltered
+                    ? `Phase efficiency & ${selectedYear} attendance-based utilization`
+                    : "Efficiency and attendance-based utilization, last 30 days"
+                }
+                action={
+                  <Badge variant="info">
+                    {isYearFiltered ? selectedYear : "Last 30d / All time"}
+                  </Badge>
+                }
+              >
                 {data?.sitePerformance?.length ? (
                   <div className="h-80">
                     <ResponsiveContainer width="100%" height="100%">
@@ -854,7 +1015,15 @@ const AdminDashboard = () => {
       <CompanyFundsModal
         isOpen={isCompanyFundsModalOpen}
         onClose={() => setIsCompanyFundsModalOpen(false)}
-        onUpdated={(newTotal) => setCompanyTotalAmount(newTotal)}
+        onUpdated={(newTotal) => {
+          setCompanyTotalAmount(newTotal);
+          getDashboardData(selectedYear)
+            .then((refreshed) => {
+              setData(refreshed);
+              setLastUpdated(new Date());
+            })
+            .catch(() => {});
+        }}
       />
       <AmountToBeReceivedModal
         isOpen={isReceivableModalOpen}

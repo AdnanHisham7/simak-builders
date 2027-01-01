@@ -32,8 +32,10 @@ export interface ActivityLogQueryParams {
   limit?: number;
 }
 
-export const getDashboardData = async () => {
-  const response = await privateClient.get("/company/dashboard");
+export const getDashboardData = async (year?: string) => {
+  const response = await privateClient.get("/company/dashboard", {
+    params: year && year !== "all" ? { year } : undefined,
+  });
   return response.data;
 };
 
