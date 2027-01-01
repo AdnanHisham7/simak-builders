@@ -162,6 +162,8 @@ const SiteDetail: React.FC = () => {
   const { siteId } = useParams<{ siteId: string }>();
   const navigate = useNavigate();
   const { user, userType } = useSelector((state: RootState) => state.auth);
+  const isSiteManager =
+    userType === "siteManager" || user?.role === "siteManager";
   const [site, setSite] = useState<ExtendedSite | null>(null);
   const [sites, setSites] = useState<{ id: string; name: string }[]>([]);
   const [purchases, setPurchases] = useState<any[]>([]);
@@ -208,7 +210,11 @@ const SiteDetail: React.FC = () => {
     (typeof TAB_CONFIG)[number]["id"]
   >(() => {
     const tabParam = new URLSearchParams(window.location.search).get("tab");
-    if (tabParam && TAB_CONFIG.some((t) => t.id === tabParam)) {
+    if (
+      tabParam &&
+      !(tabParam === "contractors" && isSiteManager) &&
+      TAB_CONFIG.some((t) => t.id === tabParam)
+    ) {
       return tabParam as (typeof TAB_CONFIG)[number]["id"];
     }
     return "overview";
@@ -220,10 +226,16 @@ const SiteDetail: React.FC = () => {
     if (tabParam === "budget" || highlightParam === "budget") {
       setShowBudgetBurnRate(true);
     }
-    if (tabParam && TAB_CONFIG.some((t) => t.id === tabParam)) {
+    if (
+      tabParam &&
+      !(tabParam === "contractors" && isSiteManager) &&
+      TAB_CONFIG.some((t) => t.id === tabParam)
+    ) {
       setSelectedTab(tabParam as (typeof TAB_CONFIG)[number]["id"]);
+    } else if (isSiteManager && selectedTab === "contractors") {
+      setSelectedTab("overview");
     }
-  }, [searchParams]);
+  }, [searchParams, isSiteManager, selectedTab]);
 
   // Contextual smooth scroll-down and 2-second highlight when arriving via notification or action button
   useEffect(() => {
@@ -1701,7 +1713,11 @@ const SiteDetail: React.FC = () => {
       </SectionCard>
 
       <div id="site-tabs-navigation" className="flex items-center gap-1 rounded-console border border-console-border bg-console-bg p-1 scroll-mt-6 overflow-x-auto no-scrollbar flex-nowrap">
-        {TAB_CONFIG.filter((tab) => tab.id !== "budget" || showBudgetBurnRate).map((tab) => {
+        {TAB_CONFIG.filter((tab) => {
+          if (tab.id === "budget" && !showBudgetBurnRate) return false;
+          if (tab.id === "contractors" && isSiteManager) return false;
+          return true;
+        }).map((tab) => {
           const Icon = tab.icon;
           return (
             <button
@@ -1800,7 +1816,7 @@ const SiteDetail: React.FC = () => {
         </div>
       )}
 
-      {selectedTab === "contractors" && (
+      {selectedTab === "contractors" && !isSiteManager && (
         <SiteContractorsManager
           siteId={siteId!}
           siteName={site.name}
