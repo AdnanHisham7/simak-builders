@@ -1684,6 +1684,279 @@ export const getClientReceiptsReport = async (
   }
 };
 
+// 7. Client Receivables (Amount To Be Received) Report
+export const getClientReceivablesReport = async (
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) => {
+  try {
+    const { siteId, clientId, siteStatus, balanceStatus } = req.query as {
+      siteId?: string;
+      clientId?: string;
+      siteStatus?: string;
+      balanceStatus?: string;
+    };
+
+    const siteQuery: Record<string, any> = { deletedAt: null };
+
+    if (req.user?.role === "siteManager") {
+      const assignedIds = (req.authUser?.assignedSites || []).map((id: any) =>
+        id.toString(),
+      );
+      if (siteId && siteId !== "all") {
+        if (!Types.ObjectId.isValid(siteId) || !assignedIds.includes(siteId)) {
+          throw new ApiError(
+            "Access forbidden: you do not have access to this site's receivables",
+            HttpStatus.FORBIDDEN,
+          );
+        }
+        siteQuery._id = new Types.ObjectId(siteId);
+      } else {
+        siteQuery._id = { $in: req.authUser?.assignedSites || [] };
+      }
+    } else if (siteId && siteId !== "all") {
+      if (!Types.ObjectId.isValid(siteId)) {
+        throw new ApiError("Invalid site ID", HttpStatus.BAD_REQUEST);
+      }
+      siteQuery._id = new Types.ObjectId(siteId);
+    }
+
+    if (clientId && clientId !== "all") {
+      if (!Types.ObjectId.isValid(clientId)) {
+        throw new ApiError("Invalid client ID", HttpStatus.BAD_REQUEST);
+      }
+      siteQuery.client = new Types.ObjectId(clientId);
+    }
+
+    if (siteStatus && siteStatus !== "all") {
+      if (siteStatus !== "InProgress" && siteStatus !== "Completed") {
+        throw new ApiError("Invalid site status filter", HttpStatus.BAD_REQUEST);
+      }
+      siteQuery.status = siteStatus;
+    }
+
+    const normalizedBalanceStatus = balanceStatus || "all";
+    if (
+      normalizedBalanceStatus !== "all" &&
+      normalizedBalanceStatus !== "due" &&
+      normalizedBalanceStatus !== "settled" &&
+      normalizedBalanceStatus !== "advance"
+    ) {
+      throw new ApiError("Invalid balance status filter", HttpStatus.BAD_REQUEST);
+    }
+
+    const sites = await SiteModel.find(siteQuery)
+      .select("name status expenses supervisionPercentage client")
+      .populate("client", "name email phone")
+      .lean();
+
+    const siteIds = sites.map((s: any) => s._id);
+
+    const txAgg =
+      siteIds.length > 0
+        ? await ClientTransactionModel.aggregate([
+            {
+              $match: {
+                site: { $in: siteIds },
+              },
+            },
+            {
+              $group: {
+                _id: { site: "$site", status: "$status" },
+                total: { $sum: "$amount" },
+              },
+            },
+          ])
+        : [];
+
+    const verifiedBySite = new Map<string, number>();
+    const pendingBySite = new Map<string, number>();
+
+    for (const row of txAgg) {
+      const sId = row._id?.site?.toString();
+      if (!sId) continue;
+      if (row._id?.status === "verified") {
+        verifiedBySite.set(sId, roundToCents(Number(row.total) || 0));
+      } else if (row._id?.status === "pending") {
+        pendingBySite.set(sId, roundToCents(Number(row.total) || 0));
+      }
+    }
+
+    const allSiteRows = (sites as any[]).map((site) => {
+      const sId = site._id.toString();
+      const clientObj = site.client as any;
+      const cId = clientObj?._id?.toString() || site.client?.toString() || "unassigned";
+      const expenses = roundToCents(Number(site.expenses) || 0);
+      const verifiedReceived = verifiedBySite.get(sId) || 0;
+      const pendingVerification = pendingBySite.get(sId) || 0;
+      const amountToBeReceived = roundToCents(expenses - verifiedReceived);
+      const collectionRate =
+        expenses > 0
+          ? roundToCents((verifiedReceived / expenses) * 100)
+          : verifiedReceived > 0
+            ? 100
+            : 0;
+
+      return {
+        siteId: sId,
+        siteName: site.name || "Unnamed Site",
+        siteStatus: site.status || "InProgress",
+        clientId: cId,
+        clientName: clientObj?.name || "Unassigned",
+        clientEmail: clientObj?.email || "",
+        clientPhone: clientObj?.phone || "",
+        expenses,
+        verifiedReceived,
+        pendingVerification,
+        amountToBeReceived,
+        collectionRate,
+      };
+    });
+
+    const clientMap = new Map<
+      string,
+      {
+        clientId: string;
+        name: string;
+        email: string;
+        phone: string;
+        siteCount: number;
+        siteNames: string[];
+        totalExpenses: number;
+        verifiedReceived: number;
+        pendingVerification: number;
+        amountToBeReceived: number;
+        collectionRate: number;
+      }
+    >();
+
+    for (const siteRow of allSiteRows) {
+      if (!clientMap.has(siteRow.clientId)) {
+        clientMap.set(siteRow.clientId, {
+          clientId: siteRow.clientId,
+          name: siteRow.clientName,
+          email: siteRow.clientEmail,
+          phone: siteRow.clientPhone,
+          siteCount: 0,
+          siteNames: [],
+          totalExpenses: 0,
+          verifiedReceived: 0,
+          pendingVerification: 0,
+          amountToBeReceived: 0,
+          collectionRate: 0,
+        });
+      }
+      const cEntry = clientMap.get(siteRow.clientId)!;
+      cEntry.siteCount += 1;
+      cEntry.siteNames.push(siteRow.siteName);
+      cEntry.totalExpenses = roundToCents(cEntry.totalExpenses + siteRow.expenses);
+      cEntry.verifiedReceived = roundToCents(
+        cEntry.verifiedReceived + siteRow.verifiedReceived,
+      );
+      cEntry.pendingVerification = roundToCents(
+        cEntry.pendingVerification + siteRow.pendingVerification,
+      );
+      cEntry.amountToBeReceived = roundToCents(
+        cEntry.totalExpenses - cEntry.verifiedReceived,
+      );
+    }
+
+    const matchesBalanceFilter = (amt: number) => {
+      if (normalizedBalanceStatus === "due") return amt > 0;
+      if (normalizedBalanceStatus === "settled") return amt === 0;
+      if (normalizedBalanceStatus === "advance") return amt < 0;
+      return true;
+    };
+
+    const clientSummaries = Array.from(clientMap.values())
+      .map((c) => ({
+        ...c,
+        siteNamesText: c.siteNames.join(", "),
+        collectionRate:
+          c.totalExpenses > 0
+            ? roundToCents((c.verifiedReceived / c.totalExpenses) * 100)
+            : c.verifiedReceived > 0
+              ? 100
+              : 0,
+      }))
+      .filter((c) => matchesBalanceFilter(c.amountToBeReceived))
+      .sort((a, b) => b.amountToBeReceived - a.amountToBeReceived);
+
+    const matchingClientIds = new Set(clientSummaries.map((c) => c.clientId));
+    const siteReceivables = allSiteRows
+      .filter((s) => matchingClientIds.has(s.clientId))
+      .sort((a, b) => b.amountToBeReceived - a.amountToBeReceived);
+
+    const totalExpenses = roundToCents(
+      clientSummaries.reduce((sum, c) => sum + c.totalExpenses, 0),
+    );
+    const totalVerifiedReceived = roundToCents(
+      clientSummaries.reduce((sum, c) => sum + c.verifiedReceived, 0),
+    );
+    const totalPendingVerification = roundToCents(
+      clientSummaries.reduce((sum, c) => sum + c.pendingVerification, 0),
+    );
+    const netAmountToBeReceived = roundToCents(
+      totalExpenses - totalVerifiedReceived,
+    );
+    const grossReceivableDue = roundToCents(
+      clientSummaries
+        .filter((c) => c.amountToBeReceived > 0)
+        .reduce((sum, c) => sum + c.amountToBeReceived, 0),
+    );
+    const advanceCredit = roundToCents(
+      clientSummaries
+        .filter((c) => c.amountToBeReceived < 0)
+        .reduce((sum, c) => sum + Math.abs(c.amountToBeReceived), 0),
+    );
+    const clientsWithDue = clientSummaries.filter(
+      (c) => c.amountToBeReceived > 0,
+    ).length;
+
+    const clientComparisonChart = [...clientSummaries]
+      .sort(
+        (a, b) =>
+          Math.max(b.totalExpenses, b.verifiedReceived) -
+          Math.max(a.totalExpenses, a.verifiedReceived),
+      )
+      .slice(0, 10)
+      .map((c) => ({
+        name: c.name,
+        expenses: c.totalExpenses,
+        received: c.verifiedReceived,
+        receivable: c.amountToBeReceived,
+      }));
+
+    const receivablesDistribution = clientSummaries
+      .filter((c) => c.amountToBeReceived > 0)
+      .map((c) => ({
+        name: c.name,
+        value: c.amountToBeReceived,
+      }));
+
+    res.status(HttpStatus.OK).json({
+      kpis: {
+        netAmountToBeReceived,
+        grossReceivableDue,
+        advanceCredit,
+        totalExpenses,
+        totalVerifiedReceived,
+        totalPendingVerification,
+        clientsWithDue,
+        totalClients: clientSummaries.length,
+        totalSites: siteReceivables.length,
+      },
+      clientComparisonChart,
+      receivablesDistribution,
+      clientSummaries,
+      siteReceivables,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
 export default {
   getStockTransactions,
   getStockInventory,
@@ -1698,4 +1971,5 @@ export default {
   getComprehensiveContractorsReport,
   getCapitalLendersReport,
   getClientReceiptsReport,
+  getClientReceivablesReport,
 };

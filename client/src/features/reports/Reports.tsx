@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo, useCallback } from "react";
-import { RefreshCw, FileText, Calendar, Search, Receipt, Wallet, RotateCcw, BarChart3, Users, Truck, Briefcase, Coins, Filter, HandCoins } from "lucide-react";
+import { RefreshCw, FileText, Calendar, Search, Receipt, Wallet, RotateCcw, BarChart3, Users, Truck, Briefcase, Coins, Filter, HandCoins, Scale } from "lucide-react";
 import { useSelector } from "react-redux";
 import { RootState } from "@/store/store";
 import { privateClient } from "@/api";
@@ -44,6 +44,7 @@ import VendorReportView from "./components/VendorReportView";
 import ContractorReportView from "./components/ContractorReportView";
 import CapitalLenderReportView from "./components/CapitalLenderReportView";
 import ClientReceiptsReportView from "./components/ClientReceiptsReportView";
+import ClientReceivablesReportView from "./components/ClientReceivablesReportView";
 import SearchableSiteSelect from "./components/SearchableSiteSelect";
 
 interface ReportSite {
@@ -104,6 +105,14 @@ const reportTypes = [
     description:
       "Verified & pending client payments, site collections & receipt registers",
     icon: HandCoins,
+    category: "Analytics",
+  },
+  {
+    id: "clientReceivablesReport",
+    title: "Client Amount To Be Received",
+    description:
+      "Per-client & per-site receivables, expenses vs received & pending dues",
+    icon: Scale,
     category: "Analytics",
   },
   {
@@ -280,6 +289,9 @@ const Reports = () => {
             )}
             {selectedReport === "clientReceiptsReport" && (
               <ClientReceiptsReportView sites={sites} />
+            )}
+            {selectedReport === "clientReceivablesReport" && (
+              <ClientReceivablesReportView sites={sites} />
             )}
             {selectedReport === "expenseReport" && (
               <Card>

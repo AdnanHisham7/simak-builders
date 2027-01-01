@@ -16,6 +16,8 @@ export interface ReportFilterParams {
   type?: string;
   clientId?: string;
   status?: string;
+  siteStatus?: string;
+  balanceStatus?: string;
 }
 
 // 1. Annual / Financial Overview
@@ -311,6 +313,66 @@ export const getClientReceiptsReport = async (
   params: ReportFilterParams
 ): Promise<ClientReceiptsReportData> => {
   const res = await privateClient.get("/reports/client-receipts", { params });
+  return res.data;
+};
+
+// 5c. Client Receivables (Amount To Be Received) Report
+export interface ClientReceivablesReportData {
+  kpis: {
+    netAmountToBeReceived: number;
+    grossReceivableDue: number;
+    advanceCredit: number;
+    totalExpenses: number;
+    totalVerifiedReceived: number;
+    totalPendingVerification: number;
+    clientsWithDue: number;
+    totalClients: number;
+    totalSites: number;
+  };
+  clientComparisonChart: Array<{
+    name: string;
+    expenses: number;
+    received: number;
+    receivable: number;
+  }>;
+  receivablesDistribution: Array<{
+    name: string;
+    value: number;
+  }>;
+  clientSummaries: Array<{
+    clientId: string;
+    name: string;
+    email: string;
+    phone: string;
+    siteCount: number;
+    siteNames: string[];
+    siteNamesText: string;
+    totalExpenses: number;
+    verifiedReceived: number;
+    pendingVerification: number;
+    amountToBeReceived: number;
+    collectionRate: number;
+  }>;
+  siteReceivables: Array<{
+    siteId: string;
+    siteName: string;
+    siteStatus: string;
+    clientId: string;
+    clientName: string;
+    clientEmail: string;
+    clientPhone: string;
+    expenses: number;
+    verifiedReceived: number;
+    pendingVerification: number;
+    amountToBeReceived: number;
+    collectionRate: number;
+  }>;
+}
+
+export const getClientReceivablesReport = async (
+  params: ReportFilterParams
+): Promise<ClientReceivablesReportData> => {
+  const res = await privateClient.get("/reports/client-receivables", { params });
   return res.data;
 };
 

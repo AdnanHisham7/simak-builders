@@ -28,5 +28,6 @@ router.get("/vendors-comprehensive", authMiddleware, requireRoles("admin", "site
 router.get("/contractors-comprehensive", authMiddleware, requireRoles("admin", "siteManager"), reportController.getComprehensiveContractorsReport);
 router.get("/capital-lenders", authMiddleware, requireRoles("admin", "siteManager"), reportController.getCapitalLendersReport);
 router.get("/client-receipts", authMiddleware, requireRoles("admin", "siteManager"), reportController.getClientReceiptsReport);
+router.get("/client-receivables", authMiddleware, requireRoles("admin", "siteManager"), reportController.getClientReceivablesReport);
 
 export default router;
