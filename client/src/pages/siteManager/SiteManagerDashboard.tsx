@@ -160,50 +160,66 @@ const SiteManagerDashboard: React.FC = () => {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-console-border bg-white">
-                  {paginated.map((transaction: any, idx: number) => (
-                    <motion.tr
-                      key={`${currentPage}-${idx}`}
-                      initial={{ opacity: 0 }}
-                      animate={{ opacity: 1 }}
-                      transition={{ duration: 0.18, delay: idx * 0.02 }}
-                      className="hover:bg-console-bg"
-                    >
-                      <td className="whitespace-nowrap px-4 py-3.5 text-sm text-console-text">
-                        {transaction.date ? formatDate(transaction.date) : "-"}
-                      </td>
-                      <td className="whitespace-nowrap px-4 py-3.5 text-sm font-semibold text-success-700">
-                        ₹{formatNumber(transaction.amount ?? 0)}
-                      </td>
-                      {type === "salary" ? (
-                        <>
-                          <td className="whitespace-nowrap px-4 py-3.5 text-sm text-console-muted">
-                            {transaction.givenBy?.name ?? "auto"}
-                          </td>
-                          <td className="whitespace-nowrap px-4 py-3.5">
-                            <Badge variant={transaction.isVerified ? "success" : "warning"}>
-                              {transaction.isVerified ? <Check size={11} /> : <Clock size={11} />}
-                              {transaction.isVerified ? "Verified" : "Pending"}
-                            </Badge>
-                          </td>
-                        </>
-                      ) : (
-                        <>
-                          <td className="whitespace-nowrap px-4 py-3.5">
-                            <Badge variant="info">{transaction.type ?? "-"}</Badge>
-                          </td>
-                          <td className="max-w-48 truncate whitespace-nowrap px-4 py-3.5 text-sm text-console-muted">
-                            {transaction.description ?? "-"}
-                          </td>
-                          <td className="whitespace-nowrap px-4 py-3.5 text-sm text-console-muted">
-                            {transaction.site?.name ?? "-"}
-                          </td>
-                          <td className="whitespace-nowrap px-4 py-3.5 text-sm text-console-muted">
-                            {transaction.givenBy?.name ?? "-"}
-                          </td>
-                        </>
-                      )}
-                    </motion.tr>
-                  ))}
+                  {paginated.map((transaction: any, idx: number) => {
+                    const amountValue = Number(transaction.amount ?? 0);
+                    const isNegative = amountValue < 0;
+
+                    return (
+                      <motion.tr
+                        key={`${currentPage}-${idx}`}
+                        initial={{ opacity: 0 }}
+                        animate={{ opacity: 1 }}
+                        transition={{ duration: 0.18, delay: idx * 0.02 }}
+                        className="hover:bg-console-bg"
+                      >
+                        <td className="whitespace-nowrap px-4 py-3.5 text-sm text-console-text">
+                          {transaction.date ? formatDate(transaction.date) : "-"}
+                        </td>
+                        <td
+                          className={cn(
+                            "whitespace-nowrap px-4 py-3.5 text-sm font-semibold",
+                            isNegative
+                              ? "text-danger-600"
+                              : amountValue > 0
+                                ? "text-success-700"
+                                : "text-console-text",
+                          )}
+                        >
+                          {isNegative
+                            ? `-₹${formatNumber(Math.abs(amountValue))}`
+                            : `₹${formatNumber(amountValue)}`}
+                        </td>
+                        {type === "salary" ? (
+                          <>
+                            <td className="whitespace-nowrap px-4 py-3.5 text-sm text-console-muted">
+                              {transaction.givenBy?.name ?? "auto"}
+                            </td>
+                            <td className="whitespace-nowrap px-4 py-3.5">
+                              <Badge variant={transaction.isVerified ? "success" : "warning"}>
+                                {transaction.isVerified ? <Check size={11} /> : <Clock size={11} />}
+                                {transaction.isVerified ? "Verified" : "Pending"}
+                              </Badge>
+                            </td>
+                          </>
+                        ) : (
+                          <>
+                            <td className="whitespace-nowrap px-4 py-3.5">
+                              <Badge variant="info">{transaction.type ?? "-"}</Badge>
+                            </td>
+                            <td className="max-w-48 truncate whitespace-nowrap px-4 py-3.5 text-sm text-console-muted">
+                              {transaction.description ?? "-"}
+                            </td>
+                            <td className="whitespace-nowrap px-4 py-3.5 text-sm text-console-muted">
+                              {transaction.site?.name ?? "-"}
+                            </td>
+                            <td className="whitespace-nowrap px-4 py-3.5 text-sm text-console-muted">
+                              {transaction.givenBy?.name ?? "-"}
+                            </td>
+                          </>
+                        )}
+                      </motion.tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
