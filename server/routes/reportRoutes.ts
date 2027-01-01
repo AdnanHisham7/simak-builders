@@ -27,7 +27,6 @@ router.get("/salary", authMiddleware, requireRoles("admin", "siteManager"), repo
 router.get("/vendors-comprehensive", authMiddleware, requireRoles("admin", "siteManager"), reportController.getComprehensiveVendorsReport);
 router.get("/contractors-comprehensive", authMiddleware, requireRoles("admin", "siteManager"), reportController.getComprehensiveContractorsReport);
 router.get("/capital-lenders", authMiddleware, requireRoles("admin", "siteManager"), reportController.getCapitalLendersReport);
-router.get("/client-receipts", authMiddleware, requireRoles("admin", "siteManager"), reportController.getClientReceiptsReport);
 router.get("/client-receivables", authMiddleware, requireRoles("admin", "siteManager"), reportController.getClientReceivablesReport);
 
 export default router;
