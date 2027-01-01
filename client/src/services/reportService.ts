@@ -14,6 +14,8 @@ export interface ReportFilterParams {
   lenderId?: string;
   capitalType?: string;
   type?: string;
+  clientId?: string;
+  status?: string;
 }
 
 // 1. Annual / Financial Overview
@@ -248,6 +250,67 @@ export const getCapitalLendersReport = async (
   params: ReportFilterParams
 ): Promise<CapitalLendersReportData> => {
   const res = await privateClient.get("/reports/capital-lenders", { params });
+  return res.data;
+};
+
+// 5b. Client Receipts & Collections Report
+export interface ClientReceiptsReportData {
+  kpis: {
+    totalAmount: number;
+    totalVerified: number;
+    totalPending: number;
+    totalReceipts: number;
+    verifiedCount: number;
+    pendingCount: number;
+    uniqueClients: number;
+  };
+  monthlyTrend: Array<{
+    month: string;
+    verified: number;
+    pending: number;
+    total: number;
+  }>;
+  siteBreakdown: Array<{
+    siteId: string;
+    siteName: string;
+    clientName: string;
+    verifiedAmount: number;
+    pendingAmount: number;
+    totalAmount: number;
+    receiptCount: number;
+  }>;
+  clientSummaries: Array<{
+    clientId: string;
+    name: string;
+    email: string;
+    phone: string;
+    siteNames: string;
+    receiptCount: number;
+    verifiedAmount: number;
+    pendingAmount: number;
+    totalAmount: number;
+    lastReceiptDate: string | null;
+  }>;
+  receipts: Array<{
+    id: string;
+    date: string;
+    clientName: string;
+    clientEmail: string;
+    clientPhone: string;
+    siteId: string;
+    siteName: string;
+    amount: number;
+    status: "verified" | "pending";
+    notes: string;
+    verifiedByName: string;
+    verifiedAt: string | null;
+  }>;
+}
+
+export const getClientReceiptsReport = async (
+  params: ReportFilterParams
+): Promise<ClientReceiptsReportData> => {
+  const res = await privateClient.get("/reports/client-receipts", { params });
   return res.data;
 };
 

@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo, useCallback } from "react";
-import { RefreshCw, FileText, Calendar, Search, Receipt, Wallet, RotateCcw, BarChart3, Users, Truck, Briefcase, Coins, Filter } from "lucide-react";
+import { RefreshCw, FileText, Calendar, Search, Receipt, Wallet, RotateCcw, BarChart3, Users, Truck, Briefcase, Coins, Filter, HandCoins } from "lucide-react";
 import { useSelector } from "react-redux";
 import { RootState } from "@/store/store";
 import { privateClient } from "@/api";
@@ -43,6 +43,7 @@ import SalaryReportView from "./components/SalaryReportView";
 import VendorReportView from "./components/VendorReportView";
 import ContractorReportView from "./components/ContractorReportView";
 import CapitalLenderReportView from "./components/CapitalLenderReportView";
+import ClientReceiptsReportView from "./components/ClientReceiptsReportView";
 import SearchableSiteSelect from "./components/SearchableSiteSelect";
 
 interface ReportSite {
@@ -52,7 +53,7 @@ interface ReportSite {
   city: string;
   state: string;
   zip: string;
-  client?: { name: string };
+  client?: { _id?: string; name: string };
   supervisionPercentage?: number;
 }
 
@@ -95,6 +96,14 @@ const reportTypes = [
     description:
       "Owner equity infusion, lended borrowings, settlements & debt balance",
     icon: Coins,
+    category: "Analytics",
+  },
+  {
+    id: "clientReceiptsReport",
+    title: "Client Receipts & Collections",
+    description:
+      "Verified & pending client payments, site collections & receipt registers",
+    icon: HandCoins,
     category: "Analytics",
   },
   {
@@ -268,6 +277,9 @@ const Reports = () => {
             )}
             {selectedReport === "capitalReport" && !isSiteManager && (
               <CapitalLenderReportView />
+            )}
+            {selectedReport === "clientReceiptsReport" && (
+              <ClientReceiptsReportView sites={sites} />
             )}
             {selectedReport === "expenseReport" && (
               <Card>
